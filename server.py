@@ -456,7 +456,7 @@ def generate(prompt, max_tokens=140, temperature=0.8, top_k=40, mode="auto", his
 def read_taught():
     if not TEACH_FILE.exists():
         return []
-    return [b for b in TEACH_FILE.read_text(encoding="utf-8").split("\n\n") if b.strip()]
+    return [b.strip() for b in TEACH_FILE.read_text(encoding="utf-8").split("\n\n") if b.strip()]
 
 
 def teach(question, answer):
