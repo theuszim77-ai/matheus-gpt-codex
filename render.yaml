@@ -16,3 +16,5 @@ services:
         value: "2"
       - key: LLAMA_CTX
         value: "1024"
+      - key: MAX_NEW_TOKENS
+        value: "60"

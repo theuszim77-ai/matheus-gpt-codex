@@ -13,11 +13,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-import torch
-
 import biblioteca
 import llm
-from model import Config, GPT
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -35,12 +32,20 @@ def _port_env():
 
 
 PORT = _port_env()
+# Teto de tokens por resposta (o Render free usa um valor menor para responder mais rapido).
+try:
+    MAX_NEW_TOKENS = int(os.environ.get("MAX_NEW_TOKENS", "160") or 160)
+except ValueError:
+    MAX_NEW_TOKENS = 160
+MAX_NEW_TOKENS = max(16, min(MAX_NEW_TOKENS, 800))
 
 _lock = threading.Lock()
 _state = {}
 
 
 def load_model(kind="code"):
+    import torch
+    from model import Config, GPT
     if kind == "chat" and CHAT_CKPT.exists():
         mtime = CHAT_CKPT.stat().st_mtime_ns
         cur = _state.get("chat")
@@ -210,7 +215,7 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
     exact = taught_exact_answer(text, pairs) or taught_similar_answer(text, pairs)
     if exact:
         return exact
-    limit = max(16, min(int(max_tokens), 160))
+    limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS))
     contexto = biblioteca.contexto(text)
     messages = build_llm_messages(text, pairs, history, contexto)
     return llm.chat(messages, max_new_tokens=limit, temperature=float(temperature))
@@ -228,7 +233,7 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
     if exact:
         yield exact
         return
-    limit = max(16, min(int(max_tokens), 160))
+    limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS))
     contexto = biblioteca.contexto(text)
     messages = build_llm_messages(text, pairs, history, contexto)
     yield from llm.chat_stream(messages, max_new_tokens=limit, temperature=float(temperature))
@@ -246,6 +251,7 @@ def generate(prompt, max_tokens=140, temperature=0.8, top_k=40, mode="auto", his
         with _lock:
             return chat_with_llm(prompt, max_tokens, temperature, history)
     with _lock:
+        import torch
         st = load_model("chat" if chat else "code")
         stoi, itos = st["stoi"], st["itos"]
         model, cfg = st["model"], st["cfg"]
@@ -305,6 +311,7 @@ def teach(question, answer):
         tmp.replace(TEACH_FILE)
 
         # Quick fine-tune on the taught pairs (a few seconds).
+        import torch
         model, cfg = st["model"], st["cfg"]
         text = ("\n\n".join(blocks) + "\n\n") * 16
         ids = [stoi[c] for c in text if c in stoi]
