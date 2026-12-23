@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 BOOKS_DIR = Path(os.environ.get("BOOKS_DIR", str(ROOT / "data" / "books")))
 UA = "MatheusGPT/6.3 (assistente local)"
-TIMEOUT = 2
+TIMEOUT = 3
 
 # Livros classicos em portugues do Project Gutenberg (dominio publico).
 LIVROS = {
@@ -287,11 +287,11 @@ def deve_buscar(texto):
     return any(x in f" {s} " for x in (" o que ", " quem ", " onde ", " quando "))
 
 
-def contexto(texto, max_chars=1400):
+def contexto(texto, max_chars=1400, livros=True):
     """Devolve um texto com dados da Wikipedia e dos livros, ou string vazia."""
     if not deve_buscar(texto):
         return ""
-    chave = _norm(texto)
+    chave = _norm(texto) + ("|L" if livros else "|W")
     if chave in _CTX_CACHE:
         return _CTX_CACHE[chave]
     partes = []
@@ -301,12 +301,13 @@ def contexto(texto, max_chars=1400):
             partes.append(f"Resumo da Wikipédia ({wiki['title']}): {wiki['text']}")
     except Exception:
         pass
-    try:
-        livros = buscar_livros(texto)
-        if livros:
-            partes.append(livros)
-    except Exception:
-        pass
+    if livros:
+        try:
+            trechos = buscar_livros(texto)
+            if trechos:
+                partes.append(trechos)
+        except Exception:
+            pass
     resultado = "\n".join(partes)[:max_chars]
     if len(_CTX_CACHE) > 200:
         _CTX_CACHE.clear()
