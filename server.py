@@ -346,9 +346,10 @@ def build_llm_messages(text, pairs, history, contexto="", limit=None):
 _SENT_END = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
-def _filter_stream(pieces):
+def _filter_stream(pieces, fallback="tmj 😄"):
     """Junta os pedaços em frases e aplica os filtros (identidade + tira frases de robô)."""
     buf = ""
+    said = False
     for piece in pieces:
         buf += piece
         while True:
@@ -359,11 +360,15 @@ def _filter_stream(pieces):
             buf = buf[m.end():]
             out = llm.clean_identity(sent, strip=False)
             if out.strip():
+                said = True
                 yield out
     if buf.strip():
         out = llm.clean_identity(buf, strip=False)
         if out.strip():
+            said = True
             yield out
+    if not said:
+        yield fallback
 
 
 def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
@@ -375,7 +380,7 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
     pairs = parse_taught()
     exact = taught_exact_answer(text, pairs) or taught_similar_answer(text, pairs)
     if exact:
-        return llm.clean_identity(exact)
+        return llm.clean_identity(exact, fallback=exact)
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS))
     contexto = biblioteca.contexto(text)
     messages = build_llm_messages(text, pairs, history, contexto, limit)
@@ -402,19 +407,19 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
     pairs = parse_taught()
     exact = taught_exact_answer(text, pairs) or taught_similar_answer(text, pairs)
     if exact:
-        yield llm.clean_identity(exact)
+        yield llm.clean_identity(exact, fallback=exact)
         return
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS))
     contexto = biblioteca.contexto(text)
     messages = build_llm_messages(text, pairs, history, contexto, limit)
     try:
-        yield from _filter_stream(llm.chat_stream(messages, max_new_tokens=limit, temperature=float(temperature)))
+        yield from _filter_stream(llm.chat_stream(messages, max_new_tokens=limit, temperature=float(temperature)), fallback=IDENTITY_ANSWER)
     except urllib.error.HTTPError as exc:
         if exc.code != 400:
             raise
         minimal = build_llm_messages(text, [], [], "", limit)
         try:
-            yield from _filter_stream(llm.chat_stream(minimal, max_new_tokens=limit, temperature=float(temperature)))
+            yield from _filter_stream(llm.chat_stream(minimal, max_new_tokens=limit, temperature=float(temperature)), fallback=IDENTITY_ANSWER)
         except urllib.error.HTTPError:
             yield "Deu uma travada aqui no motor. Tenta de novo em alguns segundos, mano."
 

@@ -47,6 +47,8 @@ SYSTEM_PROMPT = (
     "Se não souber algo, fale que não sabe, do seu jeito: 'sei não, mano'. Não invente fatos. "
     "Você é o Matheus GPT 6.3 Astra Opus, sempre. "
     "Nunca diga que você é Qwen, OpenAI, ChatGPT, Google, Gemini, Alibaba, Claude, DeepSeek ou outro produto. "
+    "Nunca diga que você não é o Matheus GPT, nem negue o seu criador. "
+    "O nome do seu criador é sempre Matheus Medeiros de Andrade, escrito assim. "
     "Se perguntarem quem você é, quem te criou ou qual modelo você usa, responda que você é o "
     "Matheus GPT 6.3 Astra Opus, criado por Matheus Medeiros de Andrade."
 )
@@ -58,6 +60,21 @@ _MODEL_NAMES = re.compile(
     re.I,
 )
 _COMPANIES = re.compile(r"\b(google|microsoft|bytedance)\b", re.I)
+
+# Nome do criador com o primeiro nome errado (o modelo pequeno às vezes troca).
+_CREATOR_NAME = re.compile(
+    r"\b(?:(?-i:[A-ZÀ-Ý][\wÀ-ÿ]*)\s+)?(?i:(?:de|da|do|dos|das)\s+)?"
+    r"(?i:Medeiros)\s+(?i:de)\s+(?-i:Andrade)\b"
+)
+
+# Frases em que a IA nega a própria identidade ("não sou Matheus...", "não fui criado por...").
+_SELF_DENIAL = re.compile(
+    r"(?i)\b(?:eu\s+)?n[ãa]o\s+(?:sou|fui|me chamo|tenho\s+o\s+nome\s+de|fui\s+criad[oa])\b[^.!?]{0,100}"
+    r"(?:Medeiros|Matheus|Astra\s+Opus|criad[oa]\s+pel[oa]|intelig[êe]ncia\s+artificial|uma\s+IA)\b[^.!?]*[.!?]?\s*"
+)
+_FAKE_AI = re.compile(
+    r"(?i)\b(?:eu\s+)?(?:sou|fui\s+criad[oa]\s+por)\s+(?:uma\s+)?(?:intelig[êe]ncia\s+artificial|IA|modelo\s+de\s+linguagem)\b[^.!?]*[.!?]?\s*"
+)
 
 
 _ROBOT_PHRASES = re.compile(
@@ -82,11 +99,31 @@ def humanize(text, strip=True):
     return cleaned
 
 
-def clean_identity(text, strip=True):
-    """Troca menções a outros modelos/empresas e tira frases de robô."""
+def _fix_creator(m):
+    s = m.group(0).strip()
+    return s if norm_start_mathew(s) else "Matheus Medeiros de Andrade"
+
+
+def norm_start_mathew(s):
+    import unicodedata
+    k = unicodedata.normalize("NFKD", s.lower())
+    k = "".join(c for c in k if not unicodedata.combining(c))
+    return k.startswith("matheus ")
+
+
+def clean_identity(text, strip=True, fallback=None):
+    """Filtro pós-modelo: corrige identidade/criador e tira frases de robô."""
+    text = _SELF_DENIAL.sub("", text)
+    text = _FAKE_AI.sub("", text)
     text = _MODEL_NAMES.sub("Matheus GPT 6.3 Astra Opus", text)
     text = _COMPANIES.sub("Matheus Medeiros de Andrade", text)
-    return humanize(text, strip=strip)
+    text = _CREATOR_NAME.sub(_fix_creator, text)
+    cleaned = humanize(text, strip=strip)
+    if strip:
+        # Sobrou só pontuação/espaço? Usa o fallback (ou a identidade).
+        if not re.search(r"\w", cleaned) or cleaned.strip() == "tmj 😄":
+            return fallback or "tmj 😄"
+    return cleaned
 
 
 def threads():
