@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 
 import torch
 
+import biblioteca
 import llm
 from model import Config, GPT
 
@@ -180,8 +181,15 @@ def is_identity_question(key):
     return key in IDENTITY_QUESTIONS or key.startswith(("quem e vc", "quem e voce", "quem te criou", "quem criou voce"))
 
 
-def build_llm_messages(text, pairs, history):
-    messages = [{"role": "system", "content": llm.SYSTEM_PROMPT}]
+def build_llm_messages(text, pairs, history, contexto=""):
+    system = llm.SYSTEM_PROMPT
+    if contexto:
+        system += (
+            "\n\nInformações buscadas agora na internet e nos livros da sua biblioteca "
+            "(use quando ajudar a responder; ignore se não tiver relação com a pergunta):\n"
+            + contexto
+        )
+    messages = [{"role": "system", "content": system}]
     for q, a in pairs[-4:]:
         messages.append({"role": "user", "content": q})
         messages.append({"role": "assistant", "content": a})
@@ -203,7 +211,8 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
     if exact:
         return exact
     limit = max(16, min(int(max_tokens), 160))
-    messages = build_llm_messages(text, pairs, history)
+    contexto = biblioteca.contexto(text)
+    messages = build_llm_messages(text, pairs, history, contexto)
     return llm.chat(messages, max_new_tokens=limit, temperature=float(temperature))
 
 
@@ -220,7 +229,8 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
         yield exact
         return
     limit = max(16, min(int(max_tokens), 160))
-    messages = build_llm_messages(text, pairs, history)
+    contexto = biblioteca.contexto(text)
+    messages = build_llm_messages(text, pairs, history, contexto)
     yield from llm.chat_stream(messages, max_new_tokens=limit, temperature=float(temperature))
 
 
@@ -366,6 +376,8 @@ class Handler(SimpleHTTPRequestHandler):
                 "backend": llm.engine() if llm.available() else "modelo próprio pequeno",
                 "llm_loaded": bool(llm._state),
                 "chat_loaded": "chat" in _state,
+                "internet": True,
+                "books": biblioteca.contar_livros(),
             }
             if "chat" in _state:
                 info["chat_step"] = _state["chat"].get("step")

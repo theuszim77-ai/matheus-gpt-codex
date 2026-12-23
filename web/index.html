@@ -72,6 +72,7 @@
           <li><b>Conversa:</b> Matheus GPT 6.3 Astra Opus — base aberta de 494 milhões de parâmetros, 24 camadas, com instruções em português e os pares que você ensina.</li>
           <li><b>Código:</b> modelo próprio pequeno, de 838 mil parâmetros, treinado do zero com a biblioteca padrão do Python 3.12.</li>
           <li><b>Memória de ensino:</b> pares de pergunta e resposta que você grava no modo Ensinar, salvos em <code>data/user_qa.txt</code>. Perguntas iguais às ensinadas respondem na hora.</li>
+          <li><b>Internet e livros:</b> busca resumos na Wikipédia em português e trechos de 12 clássicos da literatura brasileira e portuguesa do Project Gutenberg, como Dom Casmurro, O Cortiço e Os Maias.</li>
           <li><b>Terminal:</b> Matheus GPT Codex, um programa em Python que fala com este motor e ajuda no projeto do seu PC.</li>
         </ul>
       </article>
@@ -82,7 +83,7 @@
           <li>No modo <b>Ensinar</b> você grava uma pergunta e a resposta certa. O par é salvo e entra nas próximas respostas.</li>
           <li>Cada resposta leva poucos segundos, porque roda em CPU nesta máquina. O texto aparece aos poucos na tela.</li>
           <li>Ele não vence modelos grandes como o Claude Sonnet 5.5. A base é pequena.</li>
-          <li>Ele não tem acesso à internet nem a sites. Se você quiser, posso ligar uma busca na web depois.</li>
+          <li>Ele tem acesso à internet: o motor busca resumos na Wikipédia em português e trechos de livros da biblioteca antes de responder. A busca é simples, então ele ainda pode errar fatos.</li>
           <li>O código gerado pelo modelo pequeno pode ter erros. Leia e teste antes de usar.</li>
         </ul>
       </article>

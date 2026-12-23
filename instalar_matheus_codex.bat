@@ -28,6 +28,9 @@ if not exist "model\gguf\qwen2.5-0.5b-instruct-q4_k_m.gguf" (
   powershell -NoProfile -Command "New-Item -ItemType Directory -Force -Path 'model\gguf' | Out-Null; Invoke-WebRequest -Uri 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf' -OutFile 'model\gguf\qwen2.5-0.5b-instruct-q4_k_m.gguf'"
 )
 
+echo Baixando os livros classicos para a biblioteca (12 livros)...
+.venv\Scripts\python.exe -c "import biblioteca; biblioteca.baixar_livros()"
+
 echo.
 echo === Pronto ===
 echo Para usar o site:      iniciar_no_pc.bat

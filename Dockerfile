@@ -17,7 +17,8 @@ RUN pip install -r requirements.txt
 
 COPY . .
 # Baixa o llama-server e o arquivo GGUF da base uma vez, durante o build.
-RUN python -c "from llm import download_llama, download_gguf; download_llama(); download_gguf()"
+RUN python -c "from llm import download_llama, download_gguf; download_llama(); download_gguf()" \
+    && python -c "import biblioteca; biblioteca.baixar_livros()"
 
 # O Render injeta a variavel PORT; o server.py usa a porta que receber.
 CMD ["python", "server.py"]

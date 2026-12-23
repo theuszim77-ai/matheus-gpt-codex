@@ -43,6 +43,21 @@ Comandos do terminal (Matheus GPT Codex)
 Seguranca: nada e lido, escrito ou executado sem a sua confirmacao.
 O CLI so usa a biblioteca padrao do Python e fala com o motor local.
 
+Internet e livros
+-----------------
+O Matheus tem acesso a uma busca simples na internet. Quando voce faz uma
+pergunta de conhecimento geral, o motor busca um resumo na Wikipedia em
+portugues e trechos dos livros da biblioteca e passa para ele antes de
+responder.
+
+A biblioteca fica em data/books e tem 12 classicos de dominio publico do
+Project Gutenberg:
+  Dom Casmurro, Memorias Postumas de Bras Cubas, Quincas Borba,
+  Papeis Avulsos, O Cortico, A Escrava Isaura, Iracema, O Guarani,
+  Os Maias, A Cidade e as Serras, A Reliquia, O Crime do Padre Amaro.
+Para baixar de novo: python biblioteca.py baixar
+A busca e simples: ele ainda pode errar fatos. Nao e um navegador.
+
 Publicar no Render
 ------------------
 1. Crie um repositorio no GitHub e envie esta pasta:

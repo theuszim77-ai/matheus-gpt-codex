@@ -26,6 +26,9 @@ fi
 echo "Baixando o llama-server e o modelo base GGUF (~491 MB)..."
 .venv/bin/python -c "from llm import download_llama, download_gguf; download_llama(); download_gguf()"
 
+echo "Baixando os livros classicos para a biblioteca (12 livros)..."
+.venv/bin/python -c "import biblioteca; biblioteca.baixar_livros()"
+
 criar_comando() {
   local destino="$1"
   mkdir -p "$(dirname "$destino")"
