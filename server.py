@@ -199,7 +199,35 @@ def taught_exact_answer(text, pairs):
     return None
 
 
-def taught_similar_answer(text, pairs, limiar=0.86):
+_STOPW = set(
+    "que qual quais voce vc seu sua meu minha meus minhas de do da dos das e o a os as um uma "
+    "para pra por sobre muito mais tem ser foi era eu me no na em ao aos com sem se ja nao sim "
+    "isso isto esse essa este esta quem como onde quando porque ta tá tipo umas uns".split()
+)
+
+
+def _content_words(key):
+    return {w for w in key.split() if len(w) >= 4 and w not in _STOPW}
+
+
+def _same_meaning(a, b):
+    """Evita casar perguntas que mudam a palavra principal (comida x cor, meu x seu)."""
+    wa, wb = set(a.split()), set(b.split())
+    for x, y in (("meu", "seu"), ("minha", "sua"), ("meus", "seus"), ("minhas", "suas"),
+                 ("seu", "meu"), ("sua", "minha"), ("seus", "meus"), ("suas", "minhas")):
+        if (x in wa and y in wb) or (y in wa and x in wb):
+            return False
+    ca, cb = _content_words(a), _content_words(b)
+    if not ca or not cb:
+        return True
+    # Toda palavra importante da pergunta precisa aparecer (ou ter o mesmo começo) na ensinada.
+    for w in ca:
+        if not any(w == v or (len(w) >= 5 and (w.startswith(v[:5]) or v.startswith(w[:5]))) for v in cb):
+            return False
+    return True
+
+
+def taught_similar_answer(text, pairs, limiar=0.88):
     """Resposta ensinada quando a pergunta é bem parecida com uma ensinada."""
     key = norm_question(text)
     if len(key) < 4 or len(pairs) == 0:
@@ -210,7 +238,7 @@ def taught_similar_answer(text, pairs, limiar=0.86):
         if not kq:
             continue
         nota_q = SequenceMatcher(None, key, kq).ratio()
-        if nota_q >= nota:
+        if nota_q >= nota and _same_meaning(key, kq):
             melhor, nota = a, nota_q
     return melhor
 
