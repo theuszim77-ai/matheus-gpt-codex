@@ -189,9 +189,10 @@ def _termo_busca(texto):
     s = " ".join(str(texto).split())
     s = re.sub(
         r"(?i)^\s*(por favor[, ]*|me\s+)?(fale|fala|diga|diz|conte|conta|explica|explique)"
-        r"\s+(sobre\s+|pra mim\s+|para mim\s+)?",
+        r"\s+(uma\s+curiosidade\s+(sobre\s+)?|curiosidade\s+(sobre\s+)?|sobre\s+|pra mim\s+|para mim\s+)?",
         "", s,
     )
+    s = re.sub(r"(?i)^\s*curiosidades?\s+(sobre\s+)?", "", s)
     s = re.sub(
         r"(?i)^\s*(quem\s+foi|quem\s+é|quem\s+e|o\s+que\s+é|o\s+que\s+e|o\s+que\s+foi|"
         r"o\s+que|oq\s+é|oq\s+e|qual\s+é|qual\s+e|qual|quando|onde|como|por\s+que|porque)\s+",
@@ -223,21 +224,30 @@ def buscar_wikipedia(texto, limite=700):
         nota = sum(1 for p in palavras if p in alvo)
         if nota > melhor_nota:
             melhor, melhor_nota = h, nota
-    titulo = melhor["title"]
-    url = "https://pt.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
-        "action": "query", "prop": "extracts", "explaintext": 1, "exintro": 1,
-        "redirects": 1, "titles": titulo, "format": "json", "utf8": 1,
-    })
-    data = json.loads(_get(url).decode("utf-8", "replace"))
-    for page in data.get("query", {}).get("pages", {}).values():
-        ext = " ".join((page.get("extract") or "").split())
-        if not ext:
+    # Tenta o melhor resultado; se for página de desambiguação, tenta o próximo.
+    ordenados = sorted(
+        hits, key=lambda h: -sum(1 for p in palavras if p in _norm(h.get("title", "") + " " + h.get("snippet", "")))
+    )
+    ordenados = [melhor] + [h for h in ordenados if h is not melhor]
+    for hit in ordenados[:3]:
+        titulo = hit["title"]
+        url = "https://pt.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
+            "action": "query", "prop": "extracts", "explaintext": 1, "exintro": 1,
+            "redirects": 1, "titles": titulo, "format": "json", "utf8": 1,
+        })
+        try:
+            data = json.loads(_get(url).decode("utf-8", "replace"))
+        except Exception:
             continue
-        if len(ext) > limite:
-            corte = ext[:limite]
-            ponto = max(corte.rfind(". "), corte.rfind("! "), corte.rfind("? "))
-            ext = corte[:ponto + 1] if ponto > 80 else corte.rstrip() + "..."
-        return {"title": page.get("title") or titulo, "text": ext}
+        for page in data.get("query", {}).get("pages", {}).values():
+            ext = " ".join((page.get("extract") or "").split())
+            if not ext or "pode referir-se a" in ext.lower() or "desambigua" in ext.lower():
+                continue
+            if len(ext) > limite:
+                corte = ext[:limite]
+                ponto = max(corte.rfind(". "), corte.rfind("! "), corte.rfind("? "))
+                ext = corte[:ponto + 1] if ponto > 80 else corte.rstrip() + "..."
+            return {"title": page.get("title") or titulo, "text": ext}
     return None
 
 
@@ -269,7 +279,8 @@ def deve_buscar(texto):
     inicios = (
         "quem ", "o que ", "oq ", "que que ", "qual ", "quando ", "onde ",
         "por que ", "porque ", "como ", "fale sobre", "me fala", "me diga",
-        "conte sobre", "me explica", "explique ", "explica ",
+        "conte sobre", "me conta", "me explica", "explique ", "explica ",
+        "curiosidade", "me diz",
     )
     if "?" in str(texto) or any(s.startswith(x) for x in inicios):
         return True

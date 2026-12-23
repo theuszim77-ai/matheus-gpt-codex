@@ -18,3 +18,7 @@ services:
         value: "2048"
       - key: MAX_NEW_TOKENS
         value: "60"
+      - key: FAST_REPLY
+        value: "1"
+      - key: RESPONSE_SECONDS
+        value: "9"

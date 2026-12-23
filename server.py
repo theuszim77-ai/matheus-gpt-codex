@@ -48,6 +48,10 @@ except ValueError:
     RESPONSE_SECONDS = 9.0
 RESPONSE_SECONDS = max(3.0, min(RESPONSE_SECONDS, 60.0))
 
+# No plano Free (0,1 CPU) o modelo não gera resposta aberta em 10 s. Com FAST_REPLY=1
+# a resposta aberta usa a busca na internet/livros e o fallback, sem esperar o modelo.
+FAST_REPLY = str(os.environ.get("FAST_REPLY", "1")).strip() not in ("0", "false", "False", "nao", "não")
+
 FAST_FALLBACK = "Sei não, mano. Explica melhor ou me ensina a resposta que eu aprendo."
 
 
@@ -175,6 +179,13 @@ def norm_question(text):
     s = "".join(c for c in s if not unicodedata.combining(c))
     s = "".join(c if c.isalnum() else " " for c in s)
     return " ".join(s.split())
+
+
+_SAUDACAO = re.compile(
+    r"^(?:oi+|ola+|e ai|eae|salve|bom dia|boa tarde|boa noite|tudo bem|tudo bom|beleza|blz|tudo certo)"
+    r"(?: matheus)?(?: tudo bem| tudo bom| de boa| beleza| blz)?$"
+)
+SAUDACAO_ANSWER = "Oi, Matheus! Tudo certo por aqui. E contigo? 😄"
 
 
 def taught_exact_answer(text, pairs):
@@ -454,6 +465,8 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
     key = norm_question(text)
     if is_identity_question(key):
         return IDENTITY_ANSWER
+    if _SAUDACAO.match(key):
+        return SAUDACAO_ANSWER
     pairs = parse_taught()
     exact = taught_exact_answer(text, pairs) or taught_similar_answer(text, pairs)
     if exact:
@@ -461,6 +474,8 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS, 48))
     deadline = time.time() + RESPONSE_SECONDS
     contexto = _contexto_com_prazo(text, min(4.5, max(0.3, deadline - time.time() - 1.0)))
+    if FAST_REPLY:
+        return _quick_answer(contexto)
     messages = build_llm_messages(text, pairs, history, contexto, limit, compact=True)
     try:
         out = llm.chat(messages, max_new_tokens=limit, temperature=float(temperature), deadline=deadline)
@@ -487,6 +502,9 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, 
     if is_identity_question(key):
         yield IDENTITY_ANSWER
         return
+    if _SAUDACAO.match(key):
+        yield SAUDACAO_ANSWER
+        return
     pairs = parse_taught()
     exact = taught_exact_answer(text, pairs) or taught_similar_answer(text, pairs)
     if exact:
@@ -494,6 +512,9 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, 
         return
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS, 48))
     contexto = _contexto_com_prazo(text, min(4.5, max(0.3, deadline - time.time() - 1.0)))
+    if FAST_REPLY:
+        yield _quick_answer(contexto)
+        return
     messages = build_llm_messages(text, pairs, history, contexto, limit, compact=True)
     said = False
     try:
