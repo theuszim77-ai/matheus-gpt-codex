@@ -70,7 +70,10 @@ Publicar no Render
    URL gerada pelo Render (https://matheus-gpt-6-3-astra-opus.onrender.com).
 
 Observacoes:
-- Use o plano Standard (2 GB de RAM) ou maior. O plano free nao roda a base.
+- O render.yaml usa o plano Free (512 MB, sem cartao), com contexto e threads
+  reduzidos. Se faltar memoria no Render, troque para plan: standard (pago).
+- No plano Free o servico dorme depois de 15 minutos sem uso e demora cerca
+  de 1 minuto para acordar no primeiro acesso.
 - O disco do Render e temporario: pares ensinados em data/user_qa.txt nao
   ficam salvos depois de um novo deploy ou reinicio do servico.
 

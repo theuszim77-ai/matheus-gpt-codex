@@ -4,12 +4,15 @@ services:
     runtime: docker
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    # O plano free tem 512 MB de memoria e nao comporta a base de 494 milhoes
-    # de parametros (~1 GB em RAM). Use o plano Standard (2 GB) ou maior.
-    plan: standard
+    # Plano free: 512 MB de RAM e sem cartao. Contexto e threads reduzidos
+    # para caber na memoria. Se o Render der falta de memoria, troque para
+    # plan: standard (pago).
+    plan: free
     region: oregon
     healthCheckPath: /api/status
     autoDeploy: true
     envVars:
       - key: THREADS
-        value: "4"
+        value: "2"
+      - key: LLAMA_CTX
+        value: "1024"
