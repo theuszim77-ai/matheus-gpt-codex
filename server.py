@@ -324,8 +324,38 @@ def _pick_pairs(pairs, text, k=3):
     return [(c[2], c[3]) for c in chosen]
 
 
-def build_llm_messages(text, pairs, history, contexto="", limit=None):
+# Prompt curto para resposta aberta: o plano Free processa o prompt devagar.
+SHORT_SYSTEM = (
+    "Você é o Matheus GPT 6.3 Astra Opus, criado por Matheus Medeiros de Andrade. "
+    "Fale como um melhor amigo brasileiro: curto, zoeiro e gente boa, em português do Brasil. "
+    "Sem frases de robô, sem listas e sem markdown. Nunca diga que é Qwen, OpenAI, ChatGPT, "
+    "Google, Gemini ou outro produto. Se não souber, diga 'sei não, mano'."
+)
+COMPACT_PROMPT_CHARS = 1000
+
+
+def build_llm_messages(text, pairs, history, contexto="", limit=None, compact=False):
     limit = MAX_NEW_TOKENS if limit is None else int(limit)
+    if compact:
+        system = SHORT_SYSTEM
+        facts = _read_memoria()[-6:]
+        if facts:
+            system += "\nMemória: " + " | ".join(f[:80] for f in facts)
+        text = str(text)[:300]
+        extra = ""
+        if contexto:
+            extra = contexto[:max(0, COMPACT_PROMPT_CHARS - len(system) - len(text) - 40)]
+        messages = [{"role": "system", "content": system}]
+        if history:
+            for m in history[-2:]:
+                if isinstance(m, dict) and m.get("role") in ("user", "assistant"):
+                    c = str(m.get("content", "")).strip()[:160]
+                    if c:
+                        messages.append({"role": m["role"], "content": c})
+        if extra:
+            messages.append({"role": "user", "content": "Contexto (use se ajudar): " + extra})
+        messages.append({"role": "user", "content": text})
+        return messages
     budget = _prompt_budget(limit)
     system = llm.SYSTEM_PROMPT
     facts = _read_memoria()[-20:]
@@ -408,10 +438,10 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
     exact = taught_exact_answer(text, pairs) or taught_similar_answer(text, pairs)
     if exact:
         return llm.clean_identity(exact, fallback=exact)
-    limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS))
+    limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS, 48))
     deadline = time.time() + RESPONSE_SECONDS
-    contexto = _contexto_com_prazo(text, min(2.5, max(0.3, deadline - time.time() - 1.0)))
-    messages = build_llm_messages(text, pairs, history, contexto, limit)
+    contexto = _contexto_com_prazo(text, min(2.0, max(0.3, deadline - time.time() - 1.0)))
+    messages = build_llm_messages(text, pairs, history, contexto, limit, compact=True)
     try:
         out = llm.chat(messages, max_new_tokens=limit, temperature=float(temperature), deadline=deadline)
         return out if out.strip() else FAST_FALLBACK
@@ -442,9 +472,9 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, 
     if exact:
         yield llm.clean_identity(exact, fallback=exact)
         return
-    limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS))
-    contexto = _contexto_com_prazo(text, min(2.5, max(0.3, deadline - time.time() - 1.0)))
-    messages = build_llm_messages(text, pairs, history, contexto, limit)
+    limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS, 48))
+    contexto = _contexto_com_prazo(text, min(2.0, max(0.3, deadline - time.time() - 1.0)))
+    messages = build_llm_messages(text, pairs, history, contexto, limit, compact=True)
     try:
         yield from _filter_stream(
             llm.chat_stream(messages, max_new_tokens=limit, temperature=float(temperature), deadline=deadline),
