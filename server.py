@@ -5,9 +5,11 @@ Run: .venv/bin/python server.py   (PORT env var, default 3000)
 """
 import json
 import os
+import re
 import threading
 import time
 import unicodedata
+import urllib.error
 from difflib import SequenceMatcher
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -186,44 +188,213 @@ def is_identity_question(key):
     return key in IDENTITY_QUESTIONS or key.startswith(("quem e vc", "quem e voce", "quem te criou", "quem criou voce"))
 
 
-def build_llm_messages(text, pairs, history, contexto=""):
+MEM_FILE = ROOT / "data" / "memoria.txt"
+
+# Padrões de frases em que o usuário conta algo sobre si mesmo.
+_FACT_PATTERNS = [
+    ("nome", re.compile(r"\b(?:meu nome (?:é|e)|eu me chamo|me chamo)\s+([^.!?\n]{2,60})", re.I)),
+    ("nao_gosto", re.compile(r"\b(?:eu\s+)?n[ãa]o gosto (?:muito )?de\s+([^.!?\n]{2,80})", re.I)),
+    ("gosto", re.compile(r"\b(?:eu\s+)?gosto (?:muito )?de\s+([^.!?\n]{2,80})", re.I)),
+    ("moro", re.compile(r"\b(?:eu\s+)?moro em\s+([^.!?\n]{2,60})", re.I)),
+    ("sou", re.compile(r"\b(?:eu\s+)?(?:sou|trabalho como)\s+([^.!?\n]{2,60})", re.I)),
+    ("lembrar", re.compile(r"\b(?:lembra|lembre|anota|anote|guarda|guarde|aprende|aprenda)\s+(?:que\s+|disso:?\s*)?([^.!?\n]{2,160})", re.I)),
+]
+
+
+def _read_memoria():
+    try:
+        return [l.strip() for l in MEM_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
+    except OSError:
+        return []
+
+
+def _add_memoria(fact):
+    fact = " ".join(str(fact).split())[:200]
+    if not fact:
+        return False
+    facts = _read_memoria()
+    key = norm_question(fact)
+    if any(norm_question(f) == key for f in facts):
+        return False
+    facts.append(fact)
+    MEM_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = MEM_FILE.with_suffix(".tmp")
+    tmp.write_text("\n".join(facts[-200:]) + "\n", encoding="utf-8")
+    tmp.replace(MEM_FILE)
+    return True
+
+
+def save_taught_pair(question, answer):
+    q = " ".join(str(question).split())
+    a = " ".join(str(answer).split())
+    if not q or not a or len(q) > 200 or len(a) > 400:
+        return
+    block = f"Usuário: {q}\nMatheus: {a}"
+    blocks = [b for b in read_taught() if b.split("\n")[0].strip().lower() != f"usuário: {q}".lower()]
+    blocks.append(block)
+    tmp = TEACH_FILE.with_suffix(".tmp")
+    tmp.write_text("\n\n".join(blocks) + "\n\n", encoding="utf-8")
+    tmp.replace(TEACH_FILE)
+
+
+def learn_from_user(text):
+    """Guarda o que o usuário fala na conversa (memória) e cria respostas para perguntas comuns."""
+    t = " ".join(str(text).strip().split())
+    if not t or len(t) > 300 or t.endswith("?"):
+        return
+    low = norm_question(t)
+    starters = ("qual ", "quem ", "o que ", "como ", "onde ", "quando ", "por que ", "porque ",
+                "me diga ", "me fala ", "voce ", "vc ", "pode ", "tem ", "sera ")
+    if any(low.startswith(s) for s in starters):
+        return
+    for kind, pat in _FACT_PATTERNS:
+        m = pat.search(t)
+        if not m:
+            continue
+        val = m.group(1).strip(" .,;:!")
+        if len(val) < 2:
+            continue
+        if kind == "nome":
+            _add_memoria(f"Meu nome é {val}.")
+            save_taught_pair("qual é o meu nome?", f"Seu nome é {val}.")
+            save_taught_pair("como eu me chamo?", f"Você se chama {val}.")
+        elif kind == "gosto":
+            _add_memoria(f"Eu gosto de {val}.")
+            save_taught_pair("do que eu gosto?", f"Você gosta de {val}.")
+        elif kind == "nao_gosto":
+            _add_memoria(f"Eu não gosto de {val}.")
+            save_taught_pair("do que eu não gosto?", f"Você não gosta de {val}.")
+        elif kind == "moro":
+            _add_memoria(f"Eu moro em {val}.")
+            save_taught_pair("onde eu moro?", f"Você mora em {val}.")
+        elif kind == "sou":
+            _add_memoria(f"Eu sou {val}.")
+            save_taught_pair("o que eu sou?", f"Você é {val}.")
+        else:  # lembrar / anotar
+            _add_memoria(val + ("" if val.endswith((".", "!", "?")) else "."))
+        return
+    # Outras declarações sobre si mesmo também viram memória.
+    if re.match(r"^(eu|meu|minha|meus|minhas|tenho|quero|prefiro|odeio|adoro|amo)\b", low):
+        _add_memoria(t + ("" if t.endswith((".", "!", "?")) else "."))
+
+
+def _prompt_budget(limit):
+    ctx = int(getattr(llm, "LLAMA_CTX", 2048) or 2048)
+    return max(1200, int((ctx - int(limit) - 32) * 2.6))
+
+
+def _pick_pairs(pairs, text, k=3):
+    key = norm_question(text)
+    scored = []
+    for i, (q, a) in enumerate(pairs):
+        nota = SequenceMatcher(None, key, norm_question(q)).ratio()
+        scored.append((nota, i, q, a))
+    scored.sort(key=lambda x: (-x[0], -x[1]))
+    chosen = scored[:k]
+    for i, (q, a) in enumerate(pairs[-2:]):
+        if not any(c[2] == q and c[3] == a for c in chosen):
+            chosen.append((0.0, len(pairs) + i, q, a))
+    return [(c[2], c[3]) for c in chosen]
+
+
+def build_llm_messages(text, pairs, history, contexto="", limit=None):
+    limit = MAX_NEW_TOKENS if limit is None else int(limit)
+    budget = _prompt_budget(limit)
     system = llm.SYSTEM_PROMPT
-    if contexto:
-        system += (
-            "\n\nInformações buscadas agora na internet e nos livros da sua biblioteca "
-            "(use quando ajudar a responder; ignore se não tiver relação com a pergunta):\n"
-            + contexto
-        )
-    messages = [{"role": "system", "content": system}]
-    for q, a in pairs[-4:]:
-        messages.append({"role": "user", "content": q})
-        messages.append({"role": "assistant", "content": a})
+    facts = _read_memoria()[-20:]
+    if facts:
+        system += ("\n\nCoisas que o Matheus já te contou na conversa (memória; use quando fizer sentido):\n"
+                   + "\n".join("- " + f for f in facts))
+    text = str(text)[:500]
+    room = budget - len(system) - len(text) - 60
+    pair_msgs, used = [], 0
+    pairs_room = max(0, int(room * 0.45))
+    if room > 200 and pairs:
+        for q, a in _pick_pairs(pairs, text):
+            q = str(q)[:120]
+            a = str(a)[:260]
+            cost = len(q) + len(a) + 30
+            if pair_msgs and used + cost > pairs_room:
+                continue
+            pair_msgs.extend([{"role": "user", "content": q}, {"role": "assistant", "content": a}])
+            used += cost
+    hist_msgs, used_h = [], 0
+    hist_room = max(0, int(room * 0.30))
     if history:
         for m in history[-4:]:
-            if isinstance(m, dict) and m.get("role") in ("user", "assistant") and str(m.get("content", "")).strip():
-                messages.append({"role": m["role"], "content": str(m["content"])[:600]})
+            if not isinstance(m, dict) or m.get("role") not in ("user", "assistant"):
+                continue
+            c = str(m.get("content", "")).strip()[:300]
+            if not c:
+                continue
+            if hist_msgs and used_h + len(c) > hist_room:
+                continue
+            hist_msgs.append({"role": m["role"], "content": c})
+            used_h += len(c) + 20
+    ctx_room = max(0, min(len(contexto), room - used - used_h))
+    if contexto and ctx_room > 80:
+        system += ("\n\nInformações buscadas agora na internet e nos livros da sua biblioteca "
+                   "(use quando ajudar a responder; ignore se não tiver relação com a pergunta):\n"
+                   + contexto[:ctx_room])
+    messages = [{"role": "system", "content": system}]
+    messages.extend(pair_msgs)
+    messages.extend(hist_msgs)
     messages.append({"role": "user", "content": text})
     return messages
 
 
+_SENT_END = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+def _filter_stream(pieces):
+    """Junta os pedaços em frases e aplica os filtros (identidade + tira frases de robô)."""
+    buf = ""
+    for piece in pieces:
+        buf += piece
+        while True:
+            m = _SENT_END.search(buf)
+            if not m:
+                break
+            sent = buf[:m.end()]
+            buf = buf[m.end():]
+            out = llm.clean_identity(sent, strip=False)
+            if out.strip():
+                yield out
+    if buf.strip():
+        out = llm.clean_identity(buf, strip=False)
+        if out.strip():
+            yield out
+
+
 def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
     text = extract_question(prompt)
+    learn_from_user(text)
     key = norm_question(text)
     if is_identity_question(key):
         return IDENTITY_ANSWER
     pairs = parse_taught()
     exact = taught_exact_answer(text, pairs) or taught_similar_answer(text, pairs)
     if exact:
-        return exact
+        return llm.clean_identity(exact)
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS))
     contexto = biblioteca.contexto(text)
-    messages = build_llm_messages(text, pairs, history, contexto)
-    return llm.chat(messages, max_new_tokens=limit, temperature=float(temperature))
+    messages = build_llm_messages(text, pairs, history, contexto, limit)
+    try:
+        return llm.chat(messages, max_new_tokens=limit, temperature=float(temperature))
+    except urllib.error.HTTPError as exc:
+        if exc.code != 400:
+            raise
+        minimal = build_llm_messages(text, [], [], "", limit)
+        try:
+            return llm.chat(minimal, max_new_tokens=limit, temperature=float(temperature))
+        except urllib.error.HTTPError:
+            return "Deu uma travada aqui no motor. Tenta de novo em alguns segundos, mano."
 
 
 def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
     """Gera a resposta em pedaços, para o site mostrar o texto aparecendo."""
     text = extract_question(prompt)
+    learn_from_user(text)
     key = norm_question(text)
     if is_identity_question(key):
         yield IDENTITY_ANSWER
@@ -231,12 +402,21 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
     pairs = parse_taught()
     exact = taught_exact_answer(text, pairs) or taught_similar_answer(text, pairs)
     if exact:
-        yield exact
+        yield llm.clean_identity(exact)
         return
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS))
     contexto = biblioteca.contexto(text)
-    messages = build_llm_messages(text, pairs, history, contexto)
-    yield from llm.chat_stream(messages, max_new_tokens=limit, temperature=float(temperature))
+    messages = build_llm_messages(text, pairs, history, contexto, limit)
+    try:
+        yield from _filter_stream(llm.chat_stream(messages, max_new_tokens=limit, temperature=float(temperature)))
+    except urllib.error.HTTPError as exc:
+        if exc.code != 400:
+            raise
+        minimal = build_llm_messages(text, [], [], "", limit)
+        try:
+            yield from _filter_stream(llm.chat_stream(minimal, max_new_tokens=limit, temperature=float(temperature)))
+        except urllib.error.HTTPError:
+            yield "Deu uma travada aqui no motor. Tenta de novo em alguns segundos, mano."
 
 
 def generate(prompt, max_tokens=140, temperature=0.8, top_k=40, mode="auto", history=None):
@@ -443,9 +623,9 @@ class Handler(SimpleHTTPRequestHandler):
                         ):
                             emit({"delta": piece})
                 emit({"done": True, "seconds": round(time.time() - started, 2)})
-            except Exception as exc:  # keep the server up on bad input
+            except Exception:  # keep the server up on bad input
                 try:
-                    emit({"error": str(exc)})
+                    emit({"error": "Deu uma travada aqui no motor. Tenta de novo em alguns segundos."})
                 except Exception:
                     pass
             return
@@ -458,8 +638,8 @@ class Handler(SimpleHTTPRequestHandler):
                 mode=str(data.get("mode", "auto")),
                 history=data.get("history"),
             )
-        except Exception as exc:  # keep the server up on bad input
-            return self._json(500, {"error": str(exc)})
+        except Exception:  # keep the server up on bad input
+            return self._json(500, {"error": "Deu uma travada aqui no motor. Tenta de novo em alguns segundos."})
         return self._json(200, {"text": text})
 
 
