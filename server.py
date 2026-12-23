@@ -473,7 +473,7 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
         return llm.clean_identity(exact, fallback=exact)
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS, 48))
     deadline = time.time() + RESPONSE_SECONDS
-    contexto = _contexto_com_prazo(text, min(4.5, max(0.3, deadline - time.time() - 1.0)))
+    contexto = _contexto_com_prazo(text, min(6.5, max(0.3, deadline - time.time() - 1.0)))
     if FAST_REPLY:
         return _quick_answer(contexto)
     messages = build_llm_messages(text, pairs, history, contexto, limit, compact=True)
@@ -511,7 +511,7 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, 
         yield llm.clean_identity(exact, fallback=exact)
         return
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS, 48))
-    contexto = _contexto_com_prazo(text, min(4.5, max(0.3, deadline - time.time() - 1.0)))
+    contexto = _contexto_com_prazo(text, min(6.5, max(0.3, deadline - time.time() - 1.0)))
     if FAST_REPLY:
         yield _quick_answer(contexto)
         return
