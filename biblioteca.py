@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 BOOKS_DIR = Path(os.environ.get("BOOKS_DIR", str(ROOT / "data" / "books")))
 UA = "MatheusGPT/6.3 (assistente local)"
-TIMEOUT = 6
+TIMEOUT = 2
 
 # Livros classicos em portugues do Project Gutenberg (dominio publico).
 LIVROS = {

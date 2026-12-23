@@ -297,12 +297,19 @@ def _chat_llama(messages, max_new_tokens, temperature):
     return clean_identity(data["choices"][0]["message"]["content"].strip())
 
 
-def chat_stream(messages, max_new_tokens=120, temperature=0.7):
-    """Gera pedaços da resposta (streaming) pelo llama-server."""
+def chat_stream(messages, max_new_tokens=120, temperature=0.7, deadline=None):
+    """Gera pedaços da resposta (streaming) pelo llama-server.
+
+    deadline: horário limite (time.time()) para parar de esperar. Se chegar
+    no limite, corta a geração e termina (o llama-server para de gerar).
+    """
+    import queue
+    import threading
+
     max_new_tokens = max(1, min(int(max_new_tokens), 160))
     st = load()
     if not st.get("llama"):
-        yield chat(messages, max_new_tokens, temperature)
+        yield chat(messages, max_new_tokens, temperature, deadline=deadline)
         return
     body = json.dumps({
         "messages": messages,
@@ -317,32 +324,75 @@ def chat_stream(messages, max_new_tokens=120, temperature=0.7):
         data=body,
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(req, timeout=180) as r:
-        for raw in r:
-            line = raw.decode("utf-8", errors="replace").strip()
-            if not line.startswith("data:"):
-                continue
-            payload = line[5:].strip()
-            if payload == "[DONE]":
+    q = queue.Queue()
+    stop = threading.Event()
+
+    def worker():
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                for raw in r:
+                    if stop.is_set():
+                        break
+                    line = raw.decode("utf-8", errors="replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == "[DONE]":
+                        break
+                    try:
+                        data = json.loads(payload)
+                    except json.JSONDecodeError:
+                        continue
+                    delta = (data.get("choices") or [{}])[0].get("delta", {}).get("content") or ""
+                    if delta:
+                        q.put(("delta", clean_identity(delta, strip=False)))
+        except Exception as exc:
+            q.put(("err", exc))
+        finally:
+            q.put(("done", None))
+
+    threading.Thread(target=worker, daemon=True).start()
+    while True:
+        if deadline is None:
+            espera = 180
+        else:
+            espera = deadline - time.time()
+            if espera <= 0:
+                stop.set()
                 break
-            try:
-                data = json.loads(payload)
-            except json.JSONDecodeError:
-                continue
-            delta = (data.get("choices") or [{}])[0].get("delta", {}).get("content") or ""
-            if delta:
-                yield clean_identity(delta, strip=False)
+        try:
+            kind, val = q.get(timeout=espera)
+        except queue.Empty:
+            stop.set()
+            break
+        if kind == "done":
+            break
+        if kind == "err":
+            raise val
+        if val:
+            yield val
+    stop.set()
 
 
-def chat(messages, max_new_tokens=120, temperature=0.7):
+def chat(messages, max_new_tokens=120, temperature=0.7, deadline=None):
     max_new_tokens = max(1, min(int(max_new_tokens), 160))
     st = load()
     if st.get("llama"):
         try:
-            return _chat_llama(messages, max_new_tokens, temperature)
+            partes = list(chat_stream(messages, max_new_tokens, temperature, deadline=deadline))
+            return clean_identity("".join(partes))
         except Exception:
-            _start_llama()
-            return _chat_llama(messages, max_new_tokens, temperature)
+            if deadline is not None and time.time() >= deadline:
+                return ""
+            try:
+                _start_llama()
+            except Exception:
+                pass
+            try:
+                partes = list(chat_stream(messages, max_new_tokens, temperature, deadline=deadline))
+                return clean_identity("".join(partes))
+            except Exception:
+                return ""
     import torch
 
     tok, model = st["tok"], st["model"]

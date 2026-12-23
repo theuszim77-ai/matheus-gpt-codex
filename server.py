@@ -41,6 +41,15 @@ except ValueError:
     MAX_NEW_TOKENS = 160
 MAX_NEW_TOKENS = max(16, min(MAX_NEW_TOKENS, 800))
 
+# Tempo maximo total para responder (segundos). Depois disso, resposta rapida.
+try:
+    RESPONSE_SECONDS = float(os.environ.get("RESPONSE_SECONDS", "9") or 9)
+except ValueError:
+    RESPONSE_SECONDS = 9.0
+RESPONSE_SECONDS = max(3.0, min(RESPONSE_SECONDS, 60.0))
+
+FAST_FALLBACK = "Sei não, mano. Explica melhor ou me ensina a resposta que eu aprendo."
+
 _lock = threading.Lock()
 _state = {}
 
@@ -283,6 +292,24 @@ def _prompt_budget(limit):
     return max(1200, int((ctx - int(limit) - 32) * 2.6))
 
 
+def _contexto_com_prazo(text, seconds=2.5):
+    """Busca internet/livros, mas sem travar a resposta (prazo maximo)."""
+    import queue
+    res = queue.Queue()
+
+    def run():
+        try:
+            res.put(biblioteca.contexto(text))
+        except Exception:
+            res.put("")
+
+    threading.Thread(target=run, daemon=True).start()
+    try:
+        return res.get(timeout=max(0.3, seconds))
+    except queue.Empty:
+        return ""
+
+
 def _pick_pairs(pairs, text, k=3):
     key = norm_question(text)
     scored = []
@@ -382,22 +409,28 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
     if exact:
         return llm.clean_identity(exact, fallback=exact)
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS))
-    contexto = biblioteca.contexto(text)
+    deadline = time.time() + RESPONSE_SECONDS
+    contexto = _contexto_com_prazo(text, min(2.5, max(0.3, deadline - time.time() - 1.0)))
     messages = build_llm_messages(text, pairs, history, contexto, limit)
     try:
-        return llm.chat(messages, max_new_tokens=limit, temperature=float(temperature))
+        out = llm.chat(messages, max_new_tokens=limit, temperature=float(temperature), deadline=deadline)
+        return out if out.strip() else FAST_FALLBACK
     except urllib.error.HTTPError as exc:
         if exc.code != 400:
             raise
         minimal = build_llm_messages(text, [], [], "", limit)
         try:
-            return llm.chat(minimal, max_new_tokens=limit, temperature=float(temperature))
+            out = llm.chat(minimal, max_new_tokens=limit, temperature=float(temperature), deadline=deadline)
+            return out if out.strip() else FAST_FALLBACK
         except urllib.error.HTTPError:
-            return "Deu uma travada aqui no motor. Tenta de novo em alguns segundos, mano."
+            return FAST_FALLBACK
 
 
-def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
+def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, deadline=None):
     """Gera a resposta em pedaços, para o site mostrar o texto aparecendo."""
+    started = time.time()
+    if deadline is None:
+        deadline = started + RESPONSE_SECONDS
     text = extract_question(prompt)
     learn_from_user(text)
     key = norm_question(text)
@@ -410,18 +443,24 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
         yield llm.clean_identity(exact, fallback=exact)
         return
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS))
-    contexto = biblioteca.contexto(text)
+    contexto = _contexto_com_prazo(text, min(2.5, max(0.3, deadline - time.time() - 1.0)))
     messages = build_llm_messages(text, pairs, history, contexto, limit)
     try:
-        yield from _filter_stream(llm.chat_stream(messages, max_new_tokens=limit, temperature=float(temperature)), fallback=IDENTITY_ANSWER)
+        yield from _filter_stream(
+            llm.chat_stream(messages, max_new_tokens=limit, temperature=float(temperature), deadline=deadline),
+            fallback=FAST_FALLBACK,
+        )
     except urllib.error.HTTPError as exc:
         if exc.code != 400:
             raise
         minimal = build_llm_messages(text, [], [], "", limit)
         try:
-            yield from _filter_stream(llm.chat_stream(minimal, max_new_tokens=limit, temperature=float(temperature)), fallback=IDENTITY_ANSWER)
+            yield from _filter_stream(
+                llm.chat_stream(minimal, max_new_tokens=limit, temperature=float(temperature), deadline=deadline),
+                fallback=FAST_FALLBACK,
+            )
         except urllib.error.HTTPError:
-            yield "Deu uma travada aqui no motor. Tenta de novo em alguns segundos, mano."
+            yield FAST_FALLBACK
 
 
 def generate(prompt, max_tokens=140, temperature=0.8, top_k=40, mode="auto", history=None):
