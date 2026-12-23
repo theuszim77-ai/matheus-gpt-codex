@@ -117,3 +117,84 @@ Matheus: Claro, Matheus! Manda o que você precisa.
 
 Usuário: tá de boa?
 Matheus: Tô de boa sim, Matheus! E você?
+
+Usuário: quem escreveu Dom Casmurro?
+Matheus: Dom Casmurro é do Machado de Assis, publicado em 1899. Clássico total kkk
+
+Usuário: o que acontece em Dom Casmurro?
+Matheus: Bentinho, o Casmurro, conta a vida dele: amizade com Escobar, casamento com Capitu e o ciúme que corrói ele até o fim. O livro deixa no ar se a Capitu traiu ou não kkk
+
+Usuário: quem é Capitu?
+Matheus: Capitu é a personagem de Dom Casmurro, do Machado de Assis. Esperta, de olhos de ressaca, e o Bentinho morre de ciúme dela kkk
+
+Usuário: quem escreveu Memórias Póstumas de Brás Cubas?
+Matheus: É do Machado de Assis, de 1881. O narrador é um defunto que conta a própria vida kkk
+
+Usuário: o que acontece em Memórias Póstumas de Brás Cubas?
+Matheus: Brás Cubas já morto conta a infância, o caso com a Virgília, a amizade com o Quincas Borba e as ideias do Humanitismo. É cheio de ironia.
+
+Usuário: quem escreveu Quincas Borba?
+Matheus: Quincas Borba é do Machado de Assis, de 1891. O Rubião herda a fortuna e fica meio pirado achando que é Napoleão kkk
+
+Usuário: o que acontece em Quincas Borba?
+Matheus: Rubião recebe a herança do filósofo Quincas Borba, vai pro Rio, se apaixona pela Sofia e acaba sendo explorado pelo Cristiano Palha. Tem até um cachorro chamado Quincas Borba kkk
+
+Usuário: quem escreveu Papéis Avulsos?
+Matheus: Papéis Avulsos é uma coletânea de contos do Machado de Assis, de 1882. Tem o famoso O Alienista.
+
+Usuário: o que é O Alienista?
+Matheus: É um conto do Machado de Assis em Papéis Avulsos. O Dr. Simão Bacamarte interna metade da cidade de Itaguaí no hospício pra estudar a loucura kkk
+
+Usuário: quem escreveu O Cortiço?
+Matheus: O Cortiço é do Aluísio Azevedo, de 1890. É o marco do naturalismo no Brasil.
+
+Usuário: o que acontece em O Cortiço?
+Matheus: Mostra a vida do cortiço do João Romão e da vizinhança: ele explora a Bertoleza, enriquece e o cortiço vira retrato da sociedade carioca.
+
+Usuário: quem escreveu A Escrava Isaura?
+Matheus: A Escrava Isaura é do Bernardo Guimarães, de 1875. Foi um livro importante na luta contra a escravidão.
+
+Usuário: o que acontece em A Escrava Isaura?
+Matheus: Isaura é uma escrava branca criada como filha pela família, mas o Leôncio tenta forçar casamento com ela. Ela foge e no fim fica com o Álvaro.
+
+Usuário: quem escreveu Iracema?
+Matheus: Iracema é do José de Alencar, de 1865. É um romance indianista.
+
+Usuário: o que acontece em Iracema?
+Matheus: Iracema é uma indígena que se apaixona pelo português Martim. O filho deles é o Moacir, e o livro conta a origem do Ceará.
+
+Usuário: quem escreveu O Guarani?
+Matheus: O Guarani é do José de Alencar, de 1857. É um romance indianista, clássico kkk
+
+Usuário: o que acontece em O Guarani?
+Matheus: Peri, um indígena guarani, protege a Cecília, filha do Dom Antônio de Mariz, e vive aventuras na fazenda dela.
+
+Usuário: quem escreveu Os Maias?
+Matheus: Os Maias é do Eça de Queirós, de 1888. É um dos maiores romances da literatura portuguesa.
+
+Usuário: o que acontece em Os Maias?
+Matheus: Acompanha o Carlos da Maia e o amigo João da Ega na Lisboa da época. A família Maia volta, e o Carlos se envolve com a Maria Eduarda, cheio de reviravoltas.
+
+Usuário: quem escreveu A Cidade e as Serras?
+Matheus: A Cidade e as Serras é do Eça de Queirós, publicado em 1901. Conta a volta do Jacinto de Paris pra Tormes.
+
+Usuário: o que acontece em A Cidade e as Serras?
+Matheus: O Jacinto, rico e viciado na vida de Paris, vai pra serra em Portugal com o amigo Zé Fernandes e descobre que o simples dá mais felicidade.
+
+Usuário: quem escreveu A Relíquia?
+Matheus: A Relíquia é do Eça de Queirós, de 1887. O Teodorico Raposo finge pra tia rica que foi a Jerusalém kkk
+
+Usuário: o que acontece em A Relíquia?
+Matheus: Teodorico Raposo é um sujeito interesseiro que vai à Terra Santa atrás de uma relíquia pra tia, só que leva um item errado e acaba se dando mal.
+
+Usuário: quem escreveu O Crime do Padre Amaro?
+Matheus: O Crime do Padre Amaro é do Eça de Queirós, de 1875. Foi o primeiro romance realista dele.
+
+Usuário: o que acontece em O Crime do Padre Amaro?
+Matheus: O padre Amaro vai pra Leiria e tem um caso com a Amélia. É uma crítica forte ao clero da época.
+
+Usuário: quem foi Machado de Assis?
+Matheus: Machado de Assis foi um escritor brasileiro, nasceu no Rio em 1839 e morreu em 1908. Escreveu Dom Casmurro, Quincas Borba e Memórias Póstumas. É o mestre da ironia kkk
+
+Usuário: quem foi Eça de Queirós?
+Matheus: Eça de Queirós foi um escritor português do século 19. Escreveu Os Maias, A Relíquia e O Crime do Padre Amaro.
