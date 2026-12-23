@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: matheus-gpt-6-3-astra-opus
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # O plano free tem 512 MB de memoria e nao comporta a base de 494 milhoes
+    # de parametros (~1 GB em RAM). Use o plano Standard (2 GB) ou maior.
+    plan: standard
+    region: oregon
+    healthCheckPath: /api/status
+    autoDeploy: true
+    envVars:
+      - key: THREADS
+        value: "4"

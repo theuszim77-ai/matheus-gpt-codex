@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Matheus GPT 6.3 Astra Opus</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>✦</text></svg>">
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap">
+      <div class="badge">assistente próprio · roda na nuvem</div>
+      <h1>Matheus GPT<br><span>6.3 Astra Opus</span></h1>
+      <p class="lead">Um assistente em português do Brasil, criado por Matheus Medeiros de Andrade. Ele conversa como um amigo zoeiro, aprende com o que você ensina e completa código Python.</p>
+      <div class="stats" id="stats">
+        <div class="stat"><b id="s-params">494 milhões</b><span>parâmetros na base</span></div>
+        <div class="stat"><b id="s-layers">24</b><span>camadas</span></div>
+        <div class="stat"><b id="s-ctx">32 mil</b><span>tokens de contexto</span></div>
+        <div class="stat"><b id="s-loss">838 mil</b><span>parâmetros no modelo de código</span></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="card" id="chat">
+      <h2>Converse com ele</h2>
+      <div class="modes" role="tablist">
+        <button type="button" class="mode active" id="mode-chat" data-mode="chat">Conversar</button>
+        <button type="button" class="mode" id="mode-teach" data-mode="teach">Ensinar</button>
+      </div>
+      <p class="hint" id="mode-hint">Converse em português, como <code>oi, tudo bem?</code> ou <code>o que é uma lista?</code>. Para código, escreva o começo de um código, como <code>def somar(</code>. As respostas levam poucos segundos.</p>
+      <div class="chat-log" id="chat-log" aria-live="polite">
+        <div class="msg bot"><span class="who">Matheus GPT</span><pre>Olá! Pergunte algo simples em português ou escreva o início de um código.</pre></div>
+      </div>
+      <form id="chat-form" class="composer">
+        <textarea id="chat-input" rows="2" placeholder="Ex.: o que é uma lista?" spellcheck="false"></textarea>
+        <button type="submit" id="send-btn">Enviar</button>
+      </form>
+      <form id="teach-form" class="composer teach" hidden>
+        <textarea id="teach-q" rows="2" placeholder="Pergunta que ele deve entender. Ex.: qual é a sua cor favorita?" spellcheck="false"></textarea>
+        <textarea id="teach-a" rows="2" placeholder="Resposta certa. Ex.: Minha cor favorita é azul." spellcheck="false"></textarea>
+        <button type="submit" id="teach-btn">Ensinar</button>
+      </form>
+      <p class="hint" id="teach-count"></p>
+      <div class="controls">
+        <label>Tamanho <input type="range" id="max-tokens" min="40" max="600" step="20" value="120"><output id="max-tokens-out">120</output></label>
+        <label>Temperatura <input type="range" id="temperature" min="0.2" max="1.4" step="0.1" value="0.7"><output id="temperature-out">0.7</output></label>
+        <button type="button" class="ghost" id="clear-btn">Limpar conversa</button>
+      </div>
+    </section>
+
+    <section class="card" id="learning">
+      <h2>Motor de conversa</h2>
+      <p class="hint"><b>Matheus GPT 6.3 Astra Opus</b> usa como base pesos abertos de 494 milhões de parâmetros (licença Apache 2.0) e roda na nuvem. O código Python usa o modelo próprio pequeno, treinado aqui do zero.</p>
+      <p class="hint">Motor ativo agora: <b id="engine-name">—</b> <span id="backend-name"></span></p>
+      <p class="hint">Pares que você ensinou (<span id="l-taught-count">0</span>). Eles entram nas respostas:</p>
+      <ul id="learn-list"><li>Nenhum ainda. Use o modo Ensinar.</li></ul>
+    </section>
+
+    <section class="card" id="codex">
+      <h2>Matheus GPT Codex: versão de terminal</h2>
+      <p class="hint">Baixe o Matheus GPT Codex para usar o assistente no terminal do seu PC, no estilo do opencode. Ele lê arquivos, roda comandos e salva respostas, sempre pedindo sua confirmação antes de agir.</p>
+      <p><a class="mode" href="/matheus-gpt-codex.zip" download>Baixar Matheus GPT Codex (.zip)</a></p>
+      <p class="hint">No Windows: instale o Python 3.11 ou 3.12, extraia o zip e dê dois cliques em <code>instalar_matheus_codex.bat</code>. Depois use <code>matheus</code> na pasta do projeto.</p>
+    </section>
+
+    <section class="grid">
+      <article class="card">
+        <h2>Modelos que ele já tem</h2>
+        <ul>
+          <li><b>Conversa:</b> Matheus GPT 6.3 Astra Opus — base aberta de 494 milhões de parâmetros, 24 camadas, com instruções em português e os pares que você ensina.</li>
+          <li><b>Código:</b> modelo próprio pequeno, de 838 mil parâmetros, treinado do zero com a biblioteca padrão do Python 3.12.</li>
+          <li><b>Memória de ensino:</b> pares de pergunta e resposta que você grava no modo Ensinar, salvos em <code>data/user_qa.txt</code>. Perguntas iguais às ensinadas respondem na hora.</li>
+          <li><b>Terminal:</b> Matheus GPT Codex, um programa em Python que fala com este motor e ajuda no projeto do seu PC.</li>
+        </ul>
+      </article>
+      <article class="card">
+        <h2>Limites honestos</h2>
+        <ul>
+          <li>A base tem 0,5 bilhão de parâmetros. Ela conversa bem em português, mas erra fatos e cálculos e não é um gênio.</li>
+          <li>No modo <b>Ensinar</b> você grava uma pergunta e a resposta certa. O par é salvo e entra nas próximas respostas.</li>
+          <li>Cada resposta leva poucos segundos, porque roda em CPU nesta máquina. O texto aparece aos poucos na tela.</li>
+          <li>Ele não vence modelos grandes como o Claude Sonnet 5.5. A base é pequena.</li>
+          <li>Ele não tem acesso à internet nem a sites. Se você quiser, posso ligar uma busca na web depois.</li>
+          <li>O código gerado pelo modelo pequeno pode ter erros. Leia e teste antes de usar.</li>
+        </ul>
+      </article>
+    </section>
+  </main>
+
+  <footer class="wrap foot">Matheus GPT 6.3 Astra Opus · o modelo roda nesta máquina</footer>
+  <script src="app.js"></script>
+</body>
+</html>

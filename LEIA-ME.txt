@@ -1,0 +1,68 @@
+Matheus GPT 6.3 Astra Opus + Matheus GPT Codex
+===============================================
+
+O que e
+-------
+O Matheus GPT 6.3 Astra Opus e um assistente em portugues do Brasil que
+conversa, aprende com o que voce ensina e completa codigo Python.
+Ele roda no seu PC e usa os pesos abertos de 494 milhoes de parametros
+(licenca Apache 2.0) como base. Os arquivos grandes sao baixados na
+instalacao.
+
+Conteudo desta pasta
+--------------------
+  instalar_matheus_codex.bat   instalador para Windows (clique duas vezes)
+  instalar_matheus_codex.sh    instalador para Linux
+  iniciar_no_pc.bat            so abre o site em http://localhost:3000
+  matheus.bat                  abre o Matheus GPT Codex no terminal
+  cli/matheus_codex.py         codigo do programa de terminal
+  server.py, llm.py, web/      site e motor
+  data/user_qa.txt             pares de pergunta e resposta ensinados
+  model/matheus-gpt-6.3-astra-opus.pt   modelo proprio de codigo
+
+Como instalar (Windows)
+-----------------------
+1. Tenha o Python 3.11 ou 3.12 instalado (https://www.python.org/downloads/).
+   Marque "Add python.exe to PATH" na instalacao.
+2. Clique duas vezes em instalar_matheus_codex.bat.
+   Ele instala tudo e baixa o llama-server e o modelo base (~491 MB).
+3. Use o site em http://localhost:3000 ou o terminal na pasta:
+      matheus
+      matheus "o que e uma lista em python?"
+      matheus -f programa.py "explique este arquivo"
+
+Comandos do terminal (Matheus GPT Codex)
+----------------------------------------
+  /ajuda            ajuda
+  /ler arquivo      mostra o arquivo
+  /rodar comando    executa um comando (pede confirmacao)
+  /salvar arquivo   salva a ultima resposta em um arquivo
+  /ls  /pwd         lista arquivos / mostra a pasta
+  /limpar  /sair    limpa o historico / fecha
+
+Seguranca: nada e lido, escrito ou executado sem a sua confirmacao.
+O CLI so usa a biblioteca padrao do Python e fala com o motor local.
+
+Publicar no Render
+------------------
+1. Crie um repositorio no GitHub e envie esta pasta:
+      git remote add origin https://github.com/SEU_USUARIO/matheus-gpt-codex.git
+      git push -u origin HEAD
+2. No Render (https://dashboard.render.com), clique em New > Blueprint,
+   escolha o repositorio e aplique. O arquivo render.yaml criado na pasta
+   ja configura o servico Docker, o plano e o health check.
+3. O build baixa o llama-server e o modelo base (~491 MB) e o site sobe na
+   URL gerada pelo Render (https://matheus-gpt-6-3-astra-opus.onrender.com).
+
+Observacoes:
+- Use o plano Standard (2 GB de RAM) ou maior. O plano free nao roda a base.
+- O disco do Render e temporario: pares ensinados em data/user_qa.txt nao
+  ficam salvos depois de um novo deploy ou reinicio do servico.
+
+Limites honestos
+----------------
+- A base tem 0,5 bilhao de parametros. Ela nao e um genio, erra fatos e
+  contas, e nao vence modelos grandes como o Claude Sonnet 5.5.
+- O modelo de codigo e pequeno e pode errar. Leia e teste o codigo.
+- O modo Ensinar guarda pares em data/user_qa.txt. Perguntas iguais as
+  ensinadas recebem a resposta certa na hora.
