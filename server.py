@@ -50,6 +50,26 @@ RESPONSE_SECONDS = max(3.0, min(RESPONSE_SECONDS, 60.0))
 
 FAST_FALLBACK = "Sei não, mano. Explica melhor ou me ensina a resposta que eu aprendo."
 
+
+def _quick_answer(contexto):
+    """Resposta rápida sem o modelo: usa o que a busca já achou, ou o fallback."""
+    c = " ".join(str(contexto or "").split())
+    for pref in (r"Resumo da Wikipédia \([^)]*\):\s*", r"Trecho de «[^»]*»:\s*"):
+        c = re.sub(pref, "", c)
+    if len(c) < 40:
+        return FAST_FALLBACK
+    frases = [f.strip() for f in re.split(r"(?<=[.!?])\s+", c) if f.strip()]
+    out = ""
+    for f in frases:
+        if out and len(out) + len(f) > 220:
+            break
+        out = (out + " " + f).strip()
+        if len(out) >= 90:
+            break
+    if len(out) > 240:
+        out = out[:240].rsplit(" ", 1)[0] + "..."
+    return "Achei isso pra você: " + out if out else FAST_FALLBACK
+
 _lock = threading.Lock()
 _state = {}
 
@@ -444,7 +464,7 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
     messages = build_llm_messages(text, pairs, history, contexto, limit, compact=True)
     try:
         out = llm.chat(messages, max_new_tokens=limit, temperature=float(temperature), deadline=deadline)
-        return out if out.strip() else FAST_FALLBACK
+        return out if out.strip() else _quick_answer(contexto)
     except urllib.error.HTTPError as exc:
         if exc.code != 400:
             raise
@@ -475,22 +495,31 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, 
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS, 48))
     contexto = _contexto_com_prazo(text, min(2.0, max(0.3, deadline - time.time() - 1.0)))
     messages = build_llm_messages(text, pairs, history, contexto, limit, compact=True)
+    said = False
     try:
-        yield from _filter_stream(
+        for piece in _filter_stream(
             llm.chat_stream(messages, max_new_tokens=limit, temperature=float(temperature), deadline=deadline),
-            fallback=FAST_FALLBACK,
-        )
+            fallback="",
+        ):
+            if piece.strip():
+                said = True
+                yield piece
     except urllib.error.HTTPError as exc:
         if exc.code != 400:
             raise
         minimal = build_llm_messages(text, [], [], "", limit)
         try:
-            yield from _filter_stream(
+            for piece in _filter_stream(
                 llm.chat_stream(minimal, max_new_tokens=limit, temperature=float(temperature), deadline=deadline),
-                fallback=FAST_FALLBACK,
-            )
+                fallback="",
+            ):
+                if piece.strip():
+                    said = True
+                    yield piece
         except urllib.error.HTTPError:
-            yield FAST_FALLBACK
+            pass
+    if not said:
+        yield _quick_answer(contexto)
 
 
 def generate(prompt, max_tokens=140, temperature=0.8, top_k=40, mode="auto", history=None):
