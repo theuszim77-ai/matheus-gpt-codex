@@ -897,7 +897,9 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
 
-            local = self.client_address[0] in ("127.0.0.1", "::1")
+            # No Render a conexao chega como localhost: so e PC local de verdade
+            # quando nao estamos no Render.
+            local = self.client_address[0] in ("127.0.0.1", "::1") and not os.environ.get("RENDER")
 
             def emit(obj):
                 self.wfile.write(("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8"))
@@ -936,7 +938,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         prompt = str(data.get("prompt", ""))
         try:
-            local = self.client_address[0] in ("127.0.0.1", "::1")
+            local = self.client_address[0] in ("127.0.0.1", "::1") and not os.environ.get("RENDER")
             text = generate(
                 prompt,
                 max_tokens=data.get("max_tokens", 140),

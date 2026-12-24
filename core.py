@@ -224,6 +224,17 @@ def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=Fa
             contextual=(intent == "contextual"), intent=intent,
         )
     if not resposta or not resposta.strip():
+        if not sources and intent == "conhecimento_geral":
+            # Recuperacao honesta: o Qwen nao respondeu a tempo; busca fontes reais.
+            try:
+                res2 = researcher.research(pergunta, max_sources=2)
+                if res2.get("sources"):
+                    logger.log_event("fallback_pesquisa", intent=intent, pergunta=pergunta[:120])
+                    alt = _resposta_sem_modelo(res2["sources"], mem_hits)
+                    if alt:
+                        return humanizer.humanize("Achei nestas fontes: " + alt, fallback=alt)
+            except Exception as exc:
+                logger.log_error("researcher_fallback", exc)
         if sources:
             alt = _resposta_sem_modelo(sources, mem_hits)
             if alt:
