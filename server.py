@@ -545,8 +545,8 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, genius=
         except Exception as exc:
             import logger
             logger.log_error("core", exc)
-            out = ""
-        return out or FAST_FALLBACK
+            out = "Deu uma falha no processamento agora. Tenta de novo em alguns segundos."
+        return out or "Deu uma falha no processamento agora. Tenta de novo em alguns segundos."
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS, 48))
     deadline = time.time() + RESPONSE_SECONDS
     # No modo rapido (CPU fraca) so busca a Wikipedia; os livros custam caro.
@@ -600,7 +600,7 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, 
             import logger
             logger.log_error("core", exc)
             out = ""
-        yield out or FAST_FALLBACK
+        yield out or "Deu uma falha no processamento agora. Tenta de novo em alguns segundos."
         return
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS, 48))
     # No modo rapido (CPU fraca) so busca a Wikipedia; os livros custam caro.
@@ -786,6 +786,9 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/teach":
             blocks = read_taught()
             return self._json(200, {"count": len(blocks), "pairs": blocks})
+        if path == "/api/logs":
+            import logger
+            return self._json(200, {"errors": logger.tail_errors(15)})
         if path == "/api/status":
             status = {}
             sf = ROOT / "model" / "train_status.json"

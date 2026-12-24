@@ -3,6 +3,7 @@ import json
 import os
 import threading
 import time
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -31,7 +32,8 @@ def log_event(kind, message, **detail):
 
 
 def log_error(where, exc):
-    log_event("erro", f"{where}: {exc}")
+    tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))[-1200:]
+    log_event("erro", f"{where}: {exc}", traceback=tb)
 
 
 def tail_errors(n=20):

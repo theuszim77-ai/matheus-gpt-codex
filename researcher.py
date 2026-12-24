@@ -1,7 +1,10 @@
 """Researcher: pesquisa fontes reais na internet e devolve links e trechos."""
+import html
 import json
+import re
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 import biblioteca
 
@@ -95,11 +98,49 @@ def duckduckgo_sources(texto, limite=2):
     return out[:limite]
 
 
+def news_sources(texto, limite=2):
+    """Busca noticias reais no RSS do Google News (titulo, link e data)."""
+    termo = biblioteca._termo_busca(texto) or str(texto)
+    termo = re.sub(r"(?i)^(?:pesquise|pesquisar|procure|busque|me fala|me diga)\s+", "", termo).strip()
+    termo = re.sub(r"(?i)\s+(?:de\s+)?hoje$", "", termo).strip() or termo
+    if len(termo) < 2:
+        return []
+    url = "https://news.google.com/rss/search?" + urllib.parse.urlencode({
+        "q": termo, "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419",
+    })
+    try:
+        xml = _get(url, timeout=6)
+        root = ET.fromstring(xml)
+    except Exception:
+        return []
+    out = []
+    for item in root.findall(".//item"):
+        titulo = _limpar(item.findtext("title"), 120)
+        link = (item.findtext("link") or "").strip()
+        data = (item.findtext("pubDate") or "").strip()
+        desc = html.unescape(re.sub(r"<[^>]+>", " ", item.findtext("description") or ""))
+        desc = _limpar(desc.replace("\xa0", " "), 300)
+        if not titulo or not link:
+            continue
+        out.append({
+            "title": titulo,
+            "url": link,
+            "text": (desc or titulo) + (f" (publicado em {data})" if data else ""),
+            "fonte": "Google News",
+        })
+        if len(out) >= limite:
+            break
+    return out
+
+
 def research(texto, max_sources=3):
     """Pesquisa em mais de uma fonte e devolve trechos com links reais."""
     sources = []
     seen = set()
-    for fn in (wikipedia_sources, duckduckgo_sources):
+    low = texto.lower()
+    atual = any(w in low for w in ("noticia", "notícia", "novidade", "hoje", "agora", "ultimas", "últimas"))
+    ordem = (news_sources, wikipedia_sources, duckduckgo_sources) if atual else (wikipedia_sources, duckduckgo_sources)
+    for fn in ordem:
         try:
             for s in fn(texto):
                 u = s["url"].lower()
@@ -112,6 +153,6 @@ def research(texto, max_sources=3):
             break
     sources = sources[:max_sources]
     contexto = "\n".join(
-        f"[{s['fonte']}] {s['title']} ({s['url']}): {s['text']}" for s in sources
+        f"[{s['fonte']}] {s['title']} ({s['url']}): {s['text']} Fonte: {s['url']}" for s in sources
     )
     return {"query": texto, "sources": sources, "context": contexto[:2200], "ok": bool(sources)}

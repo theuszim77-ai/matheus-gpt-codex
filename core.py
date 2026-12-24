@@ -6,6 +6,7 @@ VALIDACAO -> HUMANIZACAO -> RESPOSTA.
 """
 import ast
 import operator
+import re
 from pathlib import Path
 
 import humanizer
@@ -105,7 +106,32 @@ def _resposta_sem_modelo(sources, mem_hits):
         partes.append(mem_hits[0][1].get("texto", ""))
     if not partes:
         return ""
-    return " ".join(partes)[:400]
+    out = " ".join(partes)[:400]
+    links = [s.get("url", "") for s in sources[:2] if s.get("url")]
+    if links:
+        out += " Fontes: " + " ".join(links)
+    return out
+
+
+def _explicar_conta(expr):
+    m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([+\-*/])\s*(\d+(?:\.\d+)?)\s*", expr or "")
+    if not m:
+        return ""
+    a, op, b = float(m.group(1)), m.group(2), float(m.group(3))
+    val = calcular(expr).replace("Deu ", "").rstrip(".")
+    if not val:
+        return ""
+    nomes = {"+": "somar", "-": "subtrair", "*": "multiplicar", "/": "dividir"}
+    return f"Claro! A conta era {m.group(1)} {op} {m.group(3)}: {nomes[op]} {m.group(1)} e {m.group(3)} dá {val}."
+
+
+def _conta_do_historico(history):
+    for m in reversed(history or []):
+        if isinstance(m, dict) and m.get("role") == "user":
+            e = planner.extract_math(str(m.get("content", "")))
+            if e:
+                return e
+    return ""
 
 
 def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=False):
@@ -132,6 +158,13 @@ def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=Fa
         return res.get("message") or res.get("error") or "Não consegui fazer isso."
     if intent == "ambigua":
         return _CLARIFY_EU if plano.get("key") in ("eu", "eu oque", "eu oq", "eu que") else _CLARIFY
+    if intent == "contextual":
+        conta = _conta_do_historico(history)
+        key = plano.get("key", "")
+        if conta and any(w in key for w in ("explique", "explica", "por que", "porque", "como")):
+            exp = _explicar_conta(conta)
+            if exp:
+                return exp
     contexto_partes = []
     sources = []
     if plano.get("research"):
@@ -159,8 +192,9 @@ def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=Fa
     contexto = "\n".join(contexto_partes)
     resposta = ""
     if llm.available():
+        limite = max_tokens if plano.get("research") else min(max_tokens, 60)
         resposta = _perguntar_qwen(
-            pergunta, contexto, history, max_tokens=max_tokens, deadline=deadline,
+            pergunta, contexto, history, max_tokens=limite, deadline=deadline,
             contextual=(intent == "contextual"), intent=intent,
         )
     if not resposta or not resposta.strip():
