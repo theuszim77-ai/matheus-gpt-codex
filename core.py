@@ -1,10 +1,12 @@
 """Core: cerebro central do Matheus AI V10.
 
-Fluxo: ENTRADA -> INTERPRETACAO -> PLANEJAMENTO -> PESQUISA -> ANALISE (Qwen)
--> VALIDACAO -> HUMANIZACAO -> RESPOSTA.
+Fluxo: ENTRADA -> INTERPRETACAO -> PLANEJAMENTO -> CAMINHO (A conhecimento
+interno / B pesquisa externa / C esclarecimento) -> ANALISE (Qwen) ->
+VALIDACAO -> HUMANIZACAO -> RESPOSTA.
 """
 import ast
 import operator
+from pathlib import Path
 
 import humanizer
 import llm
@@ -18,11 +20,20 @@ import validator
 _SYSTEM = (
     "Você é o Matheus GPT 6.3 Astra Opus, criado por Matheus Medeiros de Andrade. "
     "Fale em português do Brasil, curto e natural, como um melhor amigo zoeiro. "
-    "Use os dados pesquisados abaixo; NÃO invente fatos nem links. "
-    "Se os dados não bastarem, diga com sinceridade o que não sabe. "
+    "Responda usando o seu conhecimento e, quando houver dados pesquisados, use-os; "
+    "NÃO invente fatos nem links. Se não souber, diga com sinceridade o que não sabe. "
     "Nunca diga que é Qwen, OpenAI, ChatGPT, Google ou outro produto. "
     "Não use listas nem markdown."
 )
+_EXTRA_CONTEXTO = (
+    " A mensagem é continuação da conversa anterior: use o histórico para entender "
+    "o que a pessoa quis dizer."
+)
+
+_CLARIFY = "Não entendi direito kkkk. Você quis dizer o quê? Me explica melhor que eu te respondo."
+_CLARIFY_EU = "Você quis dizer o que sobre você? kkkk Manda a pergunta completa que eu te respondo."
+_SEM_MODELO = "Deu uma falha no processamento agora (o modelo não respondeu a tempo). Tenta de novo em alguns segundos."
+_SEM_FONTES = "Não achei fontes confiáveis sobre isso agora. Não vou inventar resposta."
 
 _OPS = {
     ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
@@ -55,10 +66,29 @@ def calcular(expr):
         return ""
 
 
-def _perguntar_qwen(pergunta, contexto, max_tokens=120, deadline=None):
-    messages = [{"role": "system", "content": _SYSTEM}]
+def _memoria_usuario():
+    try:
+        p = Path(__file__).resolve().parent / "data" / "memoria.txt"
+        linhas = [l.strip() for l in p.read_text(encoding="utf-8").splitlines() if l.strip()]
+        return " | ".join(linhas[-10:])
+    except OSError:
+        return ""
+
+
+def _perguntar_qwen(pergunta, contexto, history, max_tokens=120, deadline=None,
+                    contextual=False, intent=""):
+    system = _SYSTEM + (_EXTRA_CONTEXTO if contextual else "")
+    if intent == "programacao":
+        system += " Se pedirem código, responda com um trecho curto e correto."
+    messages = [{"role": "system", "content": system}]
+    if history:
+        for m in history[-4:]:
+            if isinstance(m, dict) and m.get("role") in ("user", "assistant"):
+                c = str(m.get("content", "")).strip()[:300]
+                if c:
+                    messages.append({"role": m["role"], "content": c})
     if contexto:
-        messages.append({"role": "user", "content": "Dados pesquisados (use só o que tiver a ver):\n" + contexto[:2200]})
+        messages.append({"role": "user", "content": "Dados de apoio (use só o que tiver a ver):\n" + contexto[:2000]})
     messages.append({"role": "user", "content": pergunta})
     try:
         return llm.chat(messages, max_new_tokens=max_tokens, temperature=0.5, deadline=deadline)
@@ -81,24 +111,27 @@ def _resposta_sem_modelo(sources, mem_hits):
 def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=False):
     pergunta = " ".join(str(pergunta or "").split())
     if not pergunta:
-        return "Manda a pergunta que eu tento te ajudar."
+        return _CLARIFY
     confirmado = any(x in pergunta.lower() for x in ("sim, pode rodar", "pode rodar", "confirmo", "autorizo"))
-    plano = planner.plan(pergunta, confirmado=confirmado)
+    plano = planner.plan(pergunta, history=history, confirmado=confirmado)
     intent = plano.get("intent")
-    logger.log_event("plano", intent, pergunta=pergunta[:120])
+    logger.log_event("plano", intent, pergunta=pergunta[:120], path=plano.get("path"),
+                     research=plano.get("research"))
     if intent == "saudacao":
         return "Oi, Matheus! Tudo certo por aqui. E contigo? 😄"
     if intent == "matematica":
         r = calcular(plano.get("expr", ""))
         if r:
             return r
-    if intent == "pc":
+    if intent == "comando":
         if not allow_pc:
             return "Essa ação no PC só funciona quando você fala comigo pelo terminal no seu computador."
         res = pc_controller.executar(plano.get("action", {}), confirmado=bool(plano.get("confirmado")))
         if res.get("ok"):
             return res.get("message", "Feito.")
         return res.get("message") or res.get("error") or "Não consegui fazer isso."
+    if intent == "ambigua":
+        return _CLARIFY_EU if plano.get("key") in ("eu", "eu oque", "eu oq", "eu que") else _CLARIFY
     contexto_partes = []
     sources = []
     if plano.get("research"):
@@ -109,6 +142,9 @@ def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=Fa
                 contexto_partes.append(res["context"])
         except Exception as exc:
             logger.log_error("researcher", exc)
+        if not sources:
+            logger.log_event("pesquisa_sem_fontes", pergunta=pergunta[:120])
+            return _SEM_FONTES
     mem_hits = []
     try:
         mem_hits = memory.search(pergunta, k=2)
@@ -116,18 +152,27 @@ def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=Fa
             contexto_partes.append("Memória: " + item.get("texto", ""))
     except Exception as exc:
         logger.log_error("memory", exc)
+    if intent == "memoria":
+        fatos = _memoria_usuario()
+        if fatos:
+            contexto_partes.append("Coisas que o Matheus contou (memória): " + fatos)
     contexto = "\n".join(contexto_partes)
     resposta = ""
     if llm.available():
-        resposta = _perguntar_qwen(pergunta, contexto, max_tokens=max_tokens, deadline=deadline)
+        resposta = _perguntar_qwen(
+            pergunta, contexto, history, max_tokens=max_tokens, deadline=deadline,
+            contextual=(intent == "contextual"), intent=intent,
+        )
     if not resposta or not resposta.strip():
-        resposta = _resposta_sem_modelo(sources, mem_hits)
-    if not resposta.strip():
-        if plano.get("research"):
-            resposta = "Não achei fontes confiáveis sobre isso agora. Já coloquei na minha fila de estudo pra aprender direitinho."
+        if sources:
+            resposta = _resposta_sem_modelo(sources, mem_hits)
         else:
-            resposta = "Me conta um pouco mais que eu tento te ajudar."
-    final = humanizer.humanize(resposta, fallback=resposta)
+            logger.log_event("falha_processamento", intent=intent, pergunta=pergunta[:120])
+            return _SEM_MODELO
+    final = humanizer.humanize(resposta, fallback="")
+    if not final or len(final.strip()) < 2:
+        logger.log_event("falha_humanizer", intent=intent)
+        return _SEM_MODELO
     v = validator.validate(pergunta, final, sources)
     if not v["ok"]:
         if "link_sem_fonte" in v["problems"]:
@@ -135,7 +180,7 @@ def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=Fa
         if "vazou_nome_de_outro_modelo" in v["problems"] or "negou_identidade" in v["problems"]:
             final = humanizer.humanize(final, fallback=final)
         if "resposta_vazia" in v["problems"]:
-            final = _resposta_sem_modelo(sources, mem_hits) or "Não consegui formular uma resposta agora."
+            final = _resposta_sem_modelo(sources, mem_hits) or _SEM_MODELO
         logger.log_event("validacao", ",".join(v["problems"]), pergunta=pergunta[:120])
     if sources:
         try:
@@ -144,4 +189,4 @@ def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=Fa
                        fontes=[{"titulo": s.get("title"), "url": s.get("url")} for s in sources])
         except Exception as exc:
             logger.log_error("memory_add", exc)
-    return final or "tmj 😄"
+    return final or _SEM_MODELO

@@ -77,7 +77,7 @@ except ValueError:
     SYNC_INTERVALO = 300.0
 SYNC_INTERVALO = max(30.0, min(SYNC_INTERVALO, 3600.0))
 
-FAST_FALLBACK = "Boa pergunta! Ainda não achei isso na internet, mas já coloquei na minha fila de estudo pra aprender."
+FAST_FALLBACK = "Não achei isso na busca rápida. Tenta no modo gênio ou me ensina a resposta."
 
 
 def _quick_answer(contexto):
@@ -534,10 +534,6 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, genius=
     exact = taught_exact_answer(text, pairs) or taught_similar_answer(text, pairs)
     if exact:
         return llm.clean_identity(exact, fallback=exact)
-    try:
-        estudo.enfileirar(text)
-    except Exception:
-        pass
     if key in estudo.FALAR_KEYS:
         res = estudo.study_falar_com_pessoas()
         return res.get("summary") or FAST_FALLBACK
@@ -591,10 +587,6 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, 
     if exact:
         yield llm.clean_identity(exact, fallback=exact)
         return
-    try:
-        estudo.enfileirar(text)
-    except Exception:
-        pass
     if key in estudo.FALAR_KEYS:
         res = estudo.study_falar_com_pessoas()
         yield res.get("summary") or FAST_FALLBACK

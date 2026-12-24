@@ -1,4 +1,9 @@
-"""Planner: interpreta a pergunta e monta um plano de acao."""
+"""Planner: classificacao de intencoes e plano de acao (Matheus AI V10).
+
+Intencoes: saudacao, conversa_casual, pergunta simples/conhecimento_geral,
+contextual, ambigua, matematica, pesquisa, comando (pc), programacao e memoria.
+Caminhos: A (conhecimento interno -> Qwen), B (pesquisa externa), C (esclarecer).
+"""
 import re
 import unicodedata
 
@@ -17,12 +22,41 @@ MATH_CHARS = re.compile(r"^[\s0-9+\-*/().%^]+$")
 SAUD = re.compile(
     r"^(?:oi+|ola+|e ai|eae|salve|bom dia|boa tarde|boa noite|tudo bem|tudo bom|beleza|blz|"
     r"tudo certo|obrigad[oa]|valeu|tchau|flw)(?: matheus)?"
-    r"(?: tudo bem| tudo bom| de boa| beleza| blz)?$")
+    r"(?: tudo certo| tudo bem| tudo bom| de boa| beleza| blz)?$")
 
-_INICIOS_PESQUISA = (
+_AMBIGUAS = {
+    "eu", "eu oque", "eu oq", "eu que", "oque", "o que", "que", "como", "por que", "porque",
+    "isso", "isto", "ele", "ela", "voce", "vc", "sim", "nao", "ta", "ok", "hmm", "e", "ahn",
+    "ham", "coisa", "negocio",
+}
+_CONTEXTUAIS = (
+    "e um ", "e uma ", "e o ", "e a ", "e os ", "e as ", "e de ", "e sobre ",
+    "e por que", "e porque", "e como", "e quando", "e onde", "e quem", "e qual",
+    "me explique melhor", "explique melhor", "explica melhor", "me explica melhor",
+    "continua", "continue", "e agora", "e depois", "e entao", "por que isso",
+    "porque isso", "e eu",
+)
+_PESQUISA_EXPLICITA = (
+    "pesquise", "pesquisa ", "pesquisar", "procure", "busque", "buscar",
+    "me pesquisa", "pesquisa:", "pesquisa ",
+)
+_ATUAL = (
+    "hoje", "agora", "noticia", "noticias", "novidade", "novidades", "ultimas", "ultimo",
+    "atual", "atualmente", "cotacao", "preco", "precos", "placar", "resultado do jogo",
+    "quem ganhou", "2025", "2026", "essa semana", "este mes", "nesse momento",
+)
+_MEMORIA = (
+    "meu nome", "como eu me chamo", "lembra de mim", "o que voce sabe sobre mim",
+    "o que voce lembra", "minhas preferencias", "do que eu gosto", "onde eu moro",
+    "o que eu sou", "lembra que", "anota que", "guarda que", "memoria",
+)
+_PROG = (
+    "codigo", "programa", "programar", "funcao", "script", "python", "def ", "classe",
+    "html", "css", "javascript", "sql", "algoritmo", "bug", "erro no codigo",
+)
+_PERGUNTA_INICIO = (
     "quem ", "o que ", "oq ", "que que ", "qual ", "quando ", "onde ", "por que ",
-    "porque ", "como ", "fale sobre", "me fala", "me diga", "conte sobre",
-    "me conta", "me explica", "explique ", "explica ", "curiosidade", "me diz",
+    "porque ", "como ", "para que ", "pra que ", "quanto ",
 )
 
 
@@ -38,63 +72,100 @@ def extract_math(text):
     if m:
         t = m.group(1)
     t = t.replace("x", "*").replace("×", "*").replace("÷", "/").replace("^", "**").replace(",", ".")
+    t = re.sub(r"(?i)\bmultiplicado por\b", "*", t)
+    t = re.sub(r"(?i)\bdividido por\b", "/", t)
+    t = re.sub(r"(?i)\bvezes\b", "*", t)
+    t = re.sub(r"(?i)\bmais\b", "+", t)
+    t = re.sub(r"(?i)\bmenos\b", "-", t)
+    t = re.sub(r"(?i)\belevado a\b", "**", t)
     if t and MATH_CHARS.match(t) and re.search(r"\d", t) and re.search(r"[+\-*/]", t):
         return t.strip()
     return ""
 
 
 def needs_research(text):
-    key = norm(text)
-    if len(key.split()) < 2:
+    return plan(text).get("research", False)
+
+
+def _is_followup(raw, key):
+    if key in ("e ai", "eae"):
         return False
-    if "?" in str(text) or any(key.startswith(x) for x in _INICIOS_PESQUISA):
-        return True
-    return any(x in f" {key} " for x in (" o que ", " quem ", " onde ", " quando "))
+    if key == "e" or key.startswith("e "):
+        return len(key.split()) >= 2
+    return any(key.startswith(x) for x in _CONTEXTUAIS)
 
 
-def plan(text, confirmado=False):
-    raw = " ".join(str(text).strip().split())
+def plan(text, history=None, confirmado=False):
+    raw = " ".join(str(text or "").strip().split())
     key = norm(raw)
-    p = {"text": raw, "key": key, "steps": [], "research": False, "tools": [], "confirmado": confirmado}
+    p = {"text": raw, "key": key, "steps": [], "research": False, "tools": [],
+         "path": "A", "confirmado": confirmado}
+    if not raw:
+        p.update(intent="ambigua", path="C", steps=["interpretar", "esclarecer"])
+        return p
     if SAUD.match(key):
-        p["intent"] = "saudacao"
-        p["steps"] = ["interpretar", "responder"]
+        p.update(intent="saudacao", steps=["interpretar", "responder"])
         return p
     expr = extract_math(raw)
     if expr:
-        p["intent"] = "matematica"
-        p["expr"] = expr
-        p["steps"] = ["interpretar", "calcular", "responder"]
-        p["tools"] = ["calculadora"]
+        p.update(intent="matematica", expr=expr, steps=["interpretar", "calcular", "responder"],
+                 tools=["calculadora"])
         return p
     m = PC_MKDIR.match(raw)
     if m:
-        p["intent"] = "pc"
-        p["action"] = {"type": "mkdir", "arg": m.group(1)}
-        p["steps"] = ["interpretar", "executar_no_pc", "verificar_resultado"]
-        p["tools"] = ["pc_controller"]
+        p.update(intent="comando", path="A", action={"type": "mkdir", "arg": m.group(1)},
+                 steps=["interpretar", "executar_no_pc", "verificar_resultado"], tools=["pc_controller"])
         return p
     m = PC_RUN.match(raw)
     if m:
-        p["intent"] = "pc"
-        p["action"] = {"type": "run", "arg": m.group(1)}
-        p["steps"] = ["interpretar", "autorizar", "executar_no_pc", "verificar_resultado"]
-        p["tools"] = ["pc_controller"]
+        p.update(intent="comando", path="A", action={"type": "run", "arg": m.group(1)},
+                 steps=["interpretar", "autorizar", "executar_no_pc", "verificar_resultado"],
+                 tools=["pc_controller"])
         return p
     m = PC_OPEN.match(raw)
     if m and norm(m.group(1)) not in ("", "por favor"):
-        p["intent"] = "pc"
-        p["action"] = {"type": "open", "arg": m.group(1)}
-        p["steps"] = ["interpretar", "executar_no_pc", "verificar_resultado"]
-        p["tools"] = ["pc_controller"]
+        p.update(intent="comando", path="A", action={"type": "open", "arg": m.group(1)},
+                 steps=["interpretar", "executar_no_pc", "verificar_resultado"], tools=["pc_controller"])
         return p
-    if needs_research(raw):
-        p["intent"] = "conhecimento"
-        p["research"] = True
-        p["steps"] = ["interpretar", "planejar", "pesquisar_fontes", "analisar_com_qwen", "validar", "humanizar"]
-        p["tools"] = ["researcher", "memory", "qwen", "validator", "humanizer"]
-    else:
-        p["intent"] = "conversa"
-        p["steps"] = ["interpretar", "memoria", "qwen", "validar", "humanizar"]
-        p["tools"] = ["memory", "qwen", "validator", "humanizer"]
+    palavras = key.split()
+    if key in _AMBIGUAS or len(palavras) <= 1 or key.startswith(("eu oque", "eu oq", "eu que")):
+        p.update(intent="ambigua", path="C", steps=["interpretar", "esclarecer"])
+        return p
+    if _is_followup(raw, key):
+        if history:
+            p.update(intent="contextual", path="A", needs_history=True,
+                     steps=["interpretar", "usar_historico", "qwen", "validar", "humanizar"],
+                     tools=["memory", "qwen", "validator", "humanizer"])
+        else:
+            p.update(intent="ambigua", path="C", needs_history=True,
+                     steps=["interpretar", "esclarecer"])
+        return p
+    if any(key.startswith(x) for x in _PESQUISA_EXPLICITA) or "pesquise" in palavras:
+        p.update(intent="pesquisa", path="B", research=True,
+                 steps=["interpretar", "pesquisar_fontes", "analisar_com_qwen", "validar", "humanizar"],
+                 tools=["researcher", "memory", "qwen", "validator", "humanizer"])
+        return p
+    if any(w in f" {key} " for w in _ATUAL):
+        p.update(intent="pesquisa", path="B", research=True,
+                 steps=["interpretar", "pesquisar_fontes", "analisar_com_qwen", "validar", "humanizar"],
+                 tools=["researcher", "memory", "qwen", "validator", "humanizer"])
+        return p
+    if any(x in key for x in _MEMORIA):
+        p.update(intent="memoria", path="A",
+                 steps=["interpretar", "consultar_memoria", "qwen", "humanizar"],
+                 tools=["memory", "qwen", "humanizer"])
+        return p
+    if any(x in key for x in _PROG):
+        p.update(intent="programacao", path="A",
+                 steps=["interpretar", "qwen", "validar", "humanizar"],
+                 tools=["memory", "qwen", "validator", "humanizer"])
+        return p
+    if "?" in raw or any(key.startswith(x) for x in _PERGUNTA_INICIO):
+        p.update(intent="conhecimento_geral", path="A",
+                 steps=["interpretar", "qwen", "validar", "humanizar"],
+                 tools=["memory", "qwen", "validator", "humanizer"])
+        return p
+    p.update(intent="conversa_casual", path="A", needs_history=True,
+             steps=["interpretar", "usar_historico", "qwen", "humanizar"],
+             tools=["memory", "qwen", "humanizer"])
     return p
