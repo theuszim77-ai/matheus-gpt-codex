@@ -251,6 +251,42 @@ def buscar_wikipedia(texto, limite=700):
     return None
 
 
+def random_wikipedia(limite=800):
+    """Pega um artigo aleatorio da Wikipedia em portugues (estudo continuo)."""
+    url = "https://pt.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
+        "action": "query", "list": "random", "rnnamespace": 0, "rnlimit": 1,
+        "format": "json", "utf8": 1,
+    })
+    try:
+        data = json.loads(_get(url, timeout=5).decode("utf-8", "replace"))
+        hits = data.get("query", {}).get("random", [])
+        if not hits:
+            return None
+        titulo = hits[0].get("title", "")
+    except Exception:
+        return None
+    if not titulo:
+        return None
+    url2 = "https://pt.wikipedia.org/w/api.php?" + urllib.parse.urlencode({
+        "action": "query", "prop": "extracts", "explaintext": 1, "exintro": 1,
+        "redirects": 1, "titles": titulo, "format": "json", "utf8": 1,
+    })
+    try:
+        data = json.loads(_get(url2, timeout=8).decode("utf-8", "replace"))
+    except Exception:
+        return None
+    for page in data.get("query", {}).get("pages", {}).values():
+        ext = " ".join((page.get("extract") or "").split())
+        if not ext or "pode referir-se a" in ext.lower():
+            continue
+        if len(ext) > limite:
+            corte = ext[:limite]
+            ponto = max(corte.rfind(". "), corte.rfind("! "), corte.rfind("? "))
+            ext = corte[:ponto + 1] if ponto > 80 else corte.rstrip() + "..."
+        return {"title": page.get("title") or titulo, "text": ext}
+    return None
+
+
 _SAUDACOES = {
     "oi", "ola", "bom dia", "boa tarde", "boa noite", "tudo bem", "tudo bom",
     "beleza", "blz", "e ai", "ta ai", "tudo certo", "obrigado", "valeu", "tchau",

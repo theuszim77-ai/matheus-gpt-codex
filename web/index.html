@@ -26,10 +26,11 @@
     <section class="card" id="chat">
       <h2>Converse com ele</h2>
       <div class="modes" role="tablist">
-        <button type="button" class="mode active" id="mode-chat" data-mode="chat">Conversar</button>
+        <button type="button" class="mode active" id="mode-genius" data-mode="genius">Modo gênio</button>
+        <button type="button" class="mode" id="mode-chat" data-mode="chat">Conversar</button>
         <button type="button" class="mode" id="mode-teach" data-mode="teach">Ensinar</button>
       </div>
-      <p class="hint" id="mode-hint">Converse em português, como <code>oi, tudo bem?</code> ou <code>o que é uma lista?</code>. Para código, escreva o começo de um código, como <code>def somar(</code>. As respostas levam poucos segundos.</p>
+      <p class="hint" id="mode-hint">Modo gênio (padrão): cada pergunta busca na internet, passa pelo Qwen e depois pelos filtros do Matheus GPT. Pode levar até 45 segundos. Para código, escreva o começo de um código, como <code>def somar(</code>.</p>
       <div class="chat-log" id="chat-log" aria-live="polite">
         <div class="msg bot"><span class="who">Matheus GPT</span><pre>Olá! Pergunte algo simples em português ou escreva o início de um código.</pre></div>
       </div>
@@ -54,7 +55,7 @@
       <h2>Motor de conversa</h2>
       <p class="hint"><b>Matheus GPT 6.3 Astra Opus</b> usa como base pesos abertos de 494 milhões de parâmetros (licença Apache 2.0) e roda na nuvem. O código Python usa o modelo próprio pequeno, treinado aqui do zero.</p>
       <p class="hint">Motor ativo agora: <b id="engine-name">—</b> <span id="backend-name"></span></p>
-      <p class="hint">Pares que você ensinou (<span id="l-taught-count">0</span>). Eles entram nas respostas:</p>
+      <p class="hint">Temas estudados na nuvem (<span id="l-studied-count">0</span>). Pares que você ensinou (<span id="l-taught-count">0</span>). Eles entram nas respostas:</p>
       <ul id="learn-list"><li>Nenhum ainda. Use o modo Ensinar.</li></ul>
     </section>
 

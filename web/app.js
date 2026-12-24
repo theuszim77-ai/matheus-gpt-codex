@@ -13,7 +13,7 @@ temperature.oninput = () => (temperatureOut.textContent = temperature.value);
 
 let context = "";
 let chatHistory = [];
-let mode = "chat";
+let mode = "genius";
 const teachForm = document.getElementById("teach-form");
 const chatForm = document.getElementById("chat-form");
 const teachQ = document.getElementById("teach-q");
@@ -22,7 +22,8 @@ const teachCount = document.getElementById("teach-count");
 const modeHint = document.getElementById("mode-hint");
 
 const HINTS = {
-  chat: 'Pode falar como com um amigo: <code>oi, tudo bem?</code>, <code>meu nome é Matheus</code> ou <code>o que é uma lista?</code>. Para código, escreva o começo de um código, como <code>def somar(</code>. A resposta aparece em poucos segundos.',
+  genius: 'Modo gênio (padrão): cada pergunta busca na internet, passa pelo Qwen e depois pelos filtros do Matheus GPT. Pode levar até 45 segundos. Para código, escreva o começo de um código, como <code>def somar(</code>.',
+  chat: 'Modo rápido: responde em poucos segundos com o que já foi ensinado e com a Wikipédia. Para código, escreva o começo de um código, como <code>def somar(</code>.',
   teach: 'Modo Ensinar: escreva uma pergunta e a resposta certa. O par fica salvo e entra nas próximas respostas.',
 };
 
@@ -37,9 +38,10 @@ function refreshTeachCount() {
 
 function setMode(next) {
   mode = next;
+  document.getElementById("mode-genius").classList.toggle("active", next === "genius");
   document.getElementById("mode-chat").classList.toggle("active", next === "chat");
   document.getElementById("mode-teach").classList.toggle("active", next === "teach");
-  chatForm.hidden = next !== "chat";
+  chatForm.hidden = next === "teach";
   teachForm.hidden = next !== "teach";
   teachCount.textContent = "";
   modeHint.innerHTML = HINTS[next];
@@ -47,6 +49,7 @@ function setMode(next) {
   (next === "teach" ? teachQ : input).focus();
 }
 
+document.getElementById("mode-genius").onclick = () => setMode("genius");
 document.getElementById("mode-chat").onclick = () => setMode("chat");
 document.getElementById("mode-teach").onclick = () => setMode("teach");
 
@@ -134,7 +137,7 @@ async function send() {
   const fullPrompt = isCode ? (context + prompt).slice(-128) : prompt;
   const body = {
     prompt: fullPrompt,
-    mode: isCode ? "code" : "chat",
+    mode: isCode ? "code" : (mode === "genius" ? "genius" : "chat"),
     history: isCode ? [] : chatHistory.slice(-4),
     max_tokens: Number(maxTokens.value),
     temperature: Number(temperature.value),
@@ -248,6 +251,8 @@ function refreshStatus() {
       const bk = document.getElementById("backend-name");
       if (bk && d.backend) bk.textContent = d.backend;
       document.getElementById("l-taught-count").textContent = d.taught_count ?? 0;
+      const sc = document.getElementById("l-studied-count");
+      if (sc) sc.textContent = d.studied_count ?? 0;
       const list = document.getElementById("learn-list");
       if ((d.taught || []).length) {
         list.innerHTML = "";

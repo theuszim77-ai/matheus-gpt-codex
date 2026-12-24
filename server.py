@@ -16,7 +16,10 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import biblioteca
+import core
+import estudo
 import llm
+import memory
 
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
@@ -52,7 +55,29 @@ RESPONSE_SECONDS = max(3.0, min(RESPONSE_SECONDS, 60.0))
 # a resposta aberta usa a busca na internet/livros e o fallback, sem esperar o modelo.
 FAST_REPLY = str(os.environ.get("FAST_REPLY", "1")).strip() not in ("0", "false", "False", "nao", "não")
 
-FAST_FALLBACK = "Sei não, mano. Explica melhor ou me ensina a resposta que eu aprendo."
+# Modo genio (padrao no site): internet -> Qwen -> filtros. Tempo maior para o modelo.
+try:
+    GENIUS_SECONDS = float(os.environ.get("GENIUS_SECONDS", "45") or 45)
+except ValueError:
+    GENIUS_SECONDS = 45.0
+GENIUS_SECONDS = max(8.0, min(GENIUS_SECONDS, 120.0))
+try:
+    GENIUS_MAX_TOKENS = int(os.environ.get("GENIUS_MAX_TOKENS", "120") or 120)
+except ValueError:
+    GENIUS_MAX_TOKENS = 120
+GENIUS_MAX_TOKENS = max(32, min(GENIUS_MAX_TOKENS, 160))
+try:
+    ESTUDO_INTERVALO = float(os.environ.get("STUDY_INTERVAL", "40") or 40)
+except ValueError:
+    ESTUDO_INTERVALO = 40.0
+ESTUDO_INTERVALO = max(10.0, min(ESTUDO_INTERVALO, 600.0))
+try:
+    SYNC_INTERVALO = float(os.environ.get("SYNC_INTERVAL", "300") or 300)
+except ValueError:
+    SYNC_INTERVALO = 300.0
+SYNC_INTERVALO = max(30.0, min(SYNC_INTERVALO, 3600.0))
+
+FAST_FALLBACK = "Boa pergunta! Ainda não achei isso na internet, mas já coloquei na minha fila de estudo pra aprender."
 
 
 def _quick_answer(contexto):
@@ -487,7 +512,17 @@ def _filter_stream(pieces, fallback="tmj 😄"):
         yield fallback
 
 
-def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
+def _com_estudo(texto, contexto):
+    try:
+        est = estudo.estudo_contexto(texto)
+    except Exception:
+        est = ""
+    if est and contexto:
+        return est + "\n" + contexto
+    return est or contexto
+
+
+def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, genius=True, allow_pc=False):
     text = extract_question(prompt)
     learn_from_user(text)
     key = norm_question(text)
@@ -499,6 +534,23 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
     exact = taught_exact_answer(text, pairs) or taught_similar_answer(text, pairs)
     if exact:
         return llm.clean_identity(exact, fallback=exact)
+    try:
+        estudo.enfileirar(text)
+    except Exception:
+        pass
+    if key in estudo.FALAR_KEYS:
+        res = estudo.study_falar_com_pessoas()
+        return res.get("summary") or FAST_FALLBACK
+    if genius:
+        limit = max(32, min(int(max_tokens), GENIUS_MAX_TOKENS))
+        deadline = time.time() + GENIUS_SECONDS
+        try:
+            out = core.responder(text, history=history, max_tokens=limit, deadline=deadline, allow_pc=allow_pc)
+        except Exception as exc:
+            import logger
+            logger.log_error("core", exc)
+            out = ""
+        return out or FAST_FALLBACK
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS, 48))
     deadline = time.time() + RESPONSE_SECONDS
     # No modo rapido (CPU fraca) so busca a Wikipedia; os livros custam caro.
@@ -520,7 +572,7 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None):
             return FAST_FALLBACK
 
 
-def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, deadline=None):
+def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, deadline=None, genius=True, allow_pc=False):
     """Gera a resposta em pedaços, para o site mostrar o texto aparecendo."""
     started = time.time()
     if deadline is None:
@@ -538,6 +590,25 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, 
     exact = taught_exact_answer(text, pairs) or taught_similar_answer(text, pairs)
     if exact:
         yield llm.clean_identity(exact, fallback=exact)
+        return
+    try:
+        estudo.enfileirar(text)
+    except Exception:
+        pass
+    if key in estudo.FALAR_KEYS:
+        res = estudo.study_falar_com_pessoas()
+        yield res.get("summary") or FAST_FALLBACK
+        return
+    if genius:
+        limit = max(32, min(int(max_tokens), GENIUS_MAX_TOKENS))
+        deadline = started + GENIUS_SECONDS
+        try:
+            out = core.responder(text, history=history, max_tokens=limit, deadline=deadline, allow_pc=allow_pc)
+        except Exception as exc:
+            import logger
+            logger.log_error("core", exc)
+            out = ""
+        yield out or FAST_FALLBACK
         return
     limit = max(16, min(int(max_tokens), MAX_NEW_TOKENS, 48))
     # No modo rapido (CPU fraca) so busca a Wikipedia; os livros custam caro.
@@ -573,17 +644,19 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, 
         yield _quick_answer(contexto)
 
 
-def generate(prompt, max_tokens=140, temperature=0.8, top_k=40, mode="auto", history=None):
-    if mode == "chat":
+def generate(prompt, max_tokens=140, temperature=0.8, top_k=40, mode="genius", history=None, allow_pc=False):
+    genius = mode == "genius"
+    if mode in ("chat", "genius"):
         chat = True
     elif mode == "code":
         chat = False
     else:
         has_labels = "Usuário:" in prompt or "Matheus:" in prompt
         chat = has_labels or not looks_like_code(prompt)
+        genius = chat
     if chat and llm.available():
         with _lock:
-            return chat_with_llm(prompt, max_tokens, temperature, history)
+            return chat_with_llm(prompt, max_tokens, temperature, history, genius=genius, allow_pc=allow_pc)
     with _lock:
         import torch
         st = load_model("chat" if chat else "code")
@@ -675,6 +748,27 @@ def teach(question, answer):
         return len(blocks), block
 
 
+def _estudo_loop():
+    time.sleep(4)
+    while True:
+        try:
+            with _lock:
+                estudo.estudar_um()
+        except Exception:
+            pass
+        time.sleep(ESTUDO_INTERVALO)
+
+
+def _sync_loop():
+    while True:
+        try:
+            with _lock:
+                estudo.merge_remote()
+        except Exception:
+            pass
+        time.sleep(SYNC_INTERVALO)
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(WEB), **kw)
@@ -719,6 +813,8 @@ class Handler(SimpleHTTPRequestHandler):
                 "chat_loaded": "chat" in _state,
                 "internet": True,
                 "books": biblioteca.contar_livros(),
+                "studied_count": len(estudo.ler_estudos()),
+                "memory_count": memory.count(),
             }
             if "chat" in _state:
                 info["chat_step"] = _state["chat"].get("step")
@@ -746,12 +842,14 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/stream":
             prompt = str(data.get("prompt", ""))
             started = time.time()
-            mode = str(data.get("mode", "chat"))
+            mode = str(data.get("mode", "genius"))
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
+
+            local = self.client_address[0] in ("127.0.0.1", "::1")
 
             def emit(obj):
                 self.wfile.write(("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8"))
@@ -765,6 +863,7 @@ class Handler(SimpleHTTPRequestHandler):
                         temperature=data.get("temperature", 0.7),
                         mode=mode,
                         history=data.get("history"),
+                        allow_pc=local,
                     )
                     emit({"text": text})
                 else:
@@ -774,6 +873,8 @@ class Handler(SimpleHTTPRequestHandler):
                             max_tokens=data.get("max_tokens", 140),
                             temperature=data.get("temperature", 0.7),
                             history=data.get("history"),
+                            genius=(mode == "genius"),
+                            allow_pc=local,
                         ):
                             emit({"delta": piece})
                 emit({"done": True, "seconds": round(time.time() - started, 2)})
@@ -785,12 +886,14 @@ class Handler(SimpleHTTPRequestHandler):
             return
         prompt = str(data.get("prompt", ""))
         try:
+            local = self.client_address[0] in ("127.0.0.1", "::1")
             text = generate(
                 prompt,
                 max_tokens=data.get("max_tokens", 140),
                 temperature=data.get("temperature", 0.8),
-                mode=str(data.get("mode", "auto")),
+                mode=str(data.get("mode", "genius")),
                 history=data.get("history"),
+                allow_pc=local,
             )
         except Exception:  # keep the server up on bad input
             return self._json(500, {"error": "Deu uma travada aqui no motor. Tenta de novo em alguns segundos."})
@@ -802,4 +905,6 @@ if __name__ == "__main__":
     if llm.available():
         # Deixa o motor carregado antes da primeira pergunta.
         threading.Thread(target=llm.load, daemon=True).start()
+    threading.Thread(target=_estudo_loop, daemon=True).start()
+    threading.Thread(target=_sync_loop, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

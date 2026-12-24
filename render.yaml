@@ -22,3 +22,11 @@ services:
         value: "1"
       - key: RESPONSE_SECONDS
         value: "9"
+      - key: GENIUS_SECONDS
+        value: "45"
+      - key: GENIUS_MAX_TOKENS
+        value: "120"
+      - key: STUDY_INTERVAL
+        value: "40"
+      - key: SYNC_INTERVAL
+        value: "300"
