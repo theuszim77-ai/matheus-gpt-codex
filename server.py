@@ -78,6 +78,33 @@ except ValueError:
 SYNC_INTERVALO = max(30.0, min(SYNC_INTERVALO, 3600.0))
 
 FAST_FALLBACK = "Não achei isso na busca rápida. Tenta no modo gênio ou me ensina a resposta."
+PC_BRIDGE_TOKEN = os.environ.get("PC_BRIDGE_TOKEN", "").strip()
+
+_pc_lock = threading.Lock()
+_pc_pending = []
+_pc_results = {}
+_pc_events = {}
+
+
+def _pc_enviar(action, prompt=""):
+    """Envia uma acao para a ponte local do PC e espera o resultado (ate 8 s)."""
+    if not PC_BRIDGE_TOKEN:
+        return ("Não tenho conexão com o seu PC agora: configure a variável PC_BRIDGE_TOKEN "
+                "no Render e rode 'python3 ponte_pc.py' no seu computador.")
+    import uuid
+    pid = uuid.uuid4().hex[:10]
+    ev = threading.Event()
+    with _pc_lock:
+        _pc_pending.append({"id": pid, "action": action, "prompt": str(prompt)[:200]})
+        _pc_events[pid] = ev
+    ev.wait(8.0)
+    with _pc_lock:
+        res = _pc_results.pop(pid, None)
+        _pc_events.pop(pid, None)
+        _pc_pending[:] = [j for j in _pc_pending if j.get("id") != pid]
+    if res:
+        return res.get("message") or res.get("error") or "Feito no seu PC."
+    return "Mandei o pedido pro seu PC, mas a ponte local não respondeu em 8 s. Confirma que a ponte_pc.py está rodando e tente de novo."
 
 
 def _quick_answer(contexto):
@@ -522,7 +549,7 @@ def _com_estudo(texto, contexto):
     return est or contexto
 
 
-def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, genius=True, allow_pc=False):
+def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, genius=True, allow_pc=False, pc_bridge=None):
     text = extract_question(prompt)
     learn_from_user(text)
     key = norm_question(text)
@@ -541,7 +568,7 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, genius=
         limit = max(32, min(int(max_tokens), GENIUS_MAX_TOKENS))
         deadline = time.time() + GENIUS_SECONDS
         try:
-            out = core.responder(text, history=history, max_tokens=limit, deadline=deadline, allow_pc=allow_pc)
+            out = core.responder(text, history=history, max_tokens=limit, deadline=deadline, allow_pc=allow_pc, pc_bridge=pc_bridge)
         except Exception as exc:
             import logger
             logger.log_error("core", exc)
@@ -568,7 +595,7 @@ def chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, genius=
             return FAST_FALLBACK
 
 
-def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, deadline=None, genius=True, allow_pc=False):
+def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, deadline=None, genius=True, allow_pc=False, pc_bridge=None):
     """Gera a resposta em pedaços, para o site mostrar o texto aparecendo."""
     started = time.time()
     if deadline is None:
@@ -595,7 +622,7 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, 
         limit = max(32, min(int(max_tokens), GENIUS_MAX_TOKENS))
         deadline = started + GENIUS_SECONDS
         try:
-            out = core.responder(text, history=history, max_tokens=limit, deadline=deadline, allow_pc=allow_pc)
+            out = core.responder(text, history=history, max_tokens=limit, deadline=deadline, allow_pc=allow_pc, pc_bridge=pc_bridge)
         except Exception as exc:
             import logger
             logger.log_error("core", exc)
@@ -636,7 +663,7 @@ def stream_chat_with_llm(prompt, max_tokens=120, temperature=0.7, history=None, 
         yield _quick_answer(contexto)
 
 
-def generate(prompt, max_tokens=140, temperature=0.8, top_k=40, mode="genius", history=None, allow_pc=False):
+def generate(prompt, max_tokens=140, temperature=0.8, top_k=40, mode="genius", history=None, allow_pc=False, pc_bridge=None):
     genius = mode == "genius"
     if mode in ("chat", "genius"):
         chat = True
@@ -648,7 +675,7 @@ def generate(prompt, max_tokens=140, temperature=0.8, top_k=40, mode="genius", h
         genius = chat
     if chat and llm.available():
         with _lock:
-            return chat_with_llm(prompt, max_tokens, temperature, history, genius=genius, allow_pc=allow_pc)
+            return chat_with_llm(prompt, max_tokens, temperature, history, genius=genius, allow_pc=allow_pc, pc_bridge=pc_bridge)
     with _lock:
         import torch
         st = load_model("chat" if chat else "code")
@@ -789,6 +816,20 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/logs":
             import logger
             return self._json(200, {"errors": logger.tail_errors(15)})
+        if path == "/api/avaliacao":
+            p = ROOT / "data" / "evolucao.json"
+            if p.exists():
+                try:
+                    return self._json(200, json.loads(p.read_text(encoding="utf-8")))
+                except (OSError, json.JSONDecodeError):
+                    pass
+            return self._json(404, {"error": "sem avaliacao ainda"})
+        if path == "/api/pc/next":
+            if not PC_BRIDGE_TOKEN or self.headers.get("X-PC-Token", "") != PC_BRIDGE_TOKEN:
+                return self._json(403, {"error": "token da ponte invalido (configure PC_BRIDGE_TOKEN)"})
+            with _pc_lock:
+                job = _pc_pending.pop(0) if _pc_pending else None
+            return self._json(200, job or {})
         if path == "/api/status":
             status = {}
             sf = ROOT / "model" / "train_status.json"
@@ -810,6 +851,7 @@ class Handler(SimpleHTTPRequestHandler):
                 "books": biblioteca.contar_livros(),
                 "studied_count": len(estudo.ler_estudos()),
                 "memory_count": memory.count(),
+                "study_plans": estudo.contar_planos(),
             }
             if "chat" in _state:
                 info["chat_step"] = _state["chat"].get("step")
@@ -819,7 +861,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path not in ("/api/generate", "/api/teach", "/api/stream"):
+        if path not in ("/api/generate", "/api/teach", "/api/stream", "/api/pc/result"):
             return self._json(404, {"error": "not found"})
         length = int(self.headers.get("Content-Length", "0") or 0)
         if length > 100_000:
@@ -828,6 +870,17 @@ class Handler(SimpleHTTPRequestHandler):
             data = json.loads(self.rfile.read(length) or b"{}")
         except json.JSONDecodeError:
             return self._json(400, {"error": "invalid JSON"})
+        if path == "/api/pc/result":
+            if not PC_BRIDGE_TOKEN or self.headers.get("X-PC-Token", "") != PC_BRIDGE_TOKEN:
+                return self._json(403, {"error": "token da ponte invalido"})
+            with _pc_lock:
+                pid = str(data.get("id", ""))
+                res = data.get("result") if isinstance(data.get("result"), dict) else {}
+                _pc_results[pid] = res
+                ev = _pc_events.get(pid)
+            if ev is not None:
+                ev.set()
+            return self._json(200, {"ok": True})
         if path == "/api/teach":
             try:
                 count, block = teach(data.get("question", ""), data.get("answer", ""))
@@ -859,6 +912,7 @@ class Handler(SimpleHTTPRequestHandler):
                         mode=mode,
                         history=data.get("history"),
                         allow_pc=local,
+                        pc_bridge=_pc_enviar,
                     )
                     emit({"text": text})
                 else:
@@ -870,6 +924,7 @@ class Handler(SimpleHTTPRequestHandler):
                             history=data.get("history"),
                             genius=(mode == "genius"),
                             allow_pc=local,
+                            pc_bridge=_pc_enviar,
                         ):
                             emit({"delta": piece})
                 emit({"done": True, "seconds": round(time.time() - started, 2)})
@@ -889,6 +944,7 @@ class Handler(SimpleHTTPRequestHandler):
                 mode=str(data.get("mode", "genius")),
                 history=data.get("history"),
                 allow_pc=local,
+                pc_bridge=_pc_enviar,
             )
         except Exception:  # keep the server up on bad input
             return self._json(500, {"error": "Deu uma travada aqui no motor. Tenta de novo em alguns segundos."})

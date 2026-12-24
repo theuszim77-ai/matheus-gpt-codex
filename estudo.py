@@ -4,12 +4,15 @@ Pesquisa temas na internet (Wikipedia em portugues), guarda os aprendizados em
 data/estudos.txt e cria respostas em data/user_qa.txt. Roda no servidor e no
 GitHub Actions (na nuvem), mesmo com o PC e o Render desligados.
 """
+import json
 import os
 import re
+import time
 import unicodedata
 import urllib.request
 from difflib import SequenceMatcher
 from pathlib import Path
+from urllib.parse import quote
 
 import biblioteca
 
@@ -18,6 +21,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", str(ROOT / "data")))
 ESTUDO_FILE = DATA_DIR / "estudos.txt"
 TEACH_FILE = DATA_DIR / "user_qa.txt"
 FILA_FILE = DATA_DIR / "estudo_fila.txt"
+PLANOS_FILE = DATA_DIR / "planos_estudo.json"
 SYNC_URL = os.environ.get(
     "SYNC_URL",
     "https://raw.githubusercontent.com/theuszim77-ai/matheus-gpt-codex/aprendizado/data",
@@ -93,6 +97,19 @@ def _salvar_estudos(estudos):
     _write(ESTUDO_FILE, "\n\n".join(blocos) + ("\n\n" if blocos else ""))
 
 
+def _memorizar(tema, titulo, texto):
+    """Guarda tambem na memoria RAG (com fonte e data) para recuperar depois."""
+    if not texto:
+        return
+    try:
+        import memory
+        url = "https://pt.wikipedia.org/wiki/" + quote(str(titulo or tema).replace(" ", "_"))
+        memory.add(str(texto)[:1200], tipo="estudo",
+                   fontes=[{"titulo": titulo or tema, "url": url}], relacoes=[str(tema)][:80])
+    except Exception:
+        pass
+
+
 def _salvar_estudo(tema, titulo, texto):
     tema = " ".join(str(tema).split())[:120]
     if not tema:
@@ -102,6 +119,71 @@ def _salvar_estudo(tema, titulo, texto):
     estudos = [e for e in ler_estudos() if norm_question(e["tema"]) != norm_question(tema)]
     estudos.append({"tema": tema, "titulo": titulo, "texto": texto})
     _salvar_estudos(estudos[-400:])
+    _memorizar(tema, titulo, texto)
+
+
+def _ler_planos():
+    try:
+        dados = json.loads(PLANOS_FILE.read_text(encoding="utf-8"))
+        return dados if isinstance(dados, list) else []
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def _salvar_planos(planos):
+    _write(PLANOS_FILE, json.dumps(planos[-50:], ensure_ascii=False, indent=1))
+
+
+def contar_planos():
+    return len(_ler_planos())
+
+
+def criar_plano(tema):
+    tema = " ".join(str(tema).strip(" .?!").split())[:80]
+    if len(tema) < 2:
+        return "Me fala o tema que você quer estudar, tipo: quero estudar astronomia."
+    etapas = [f"o que é {tema}", f"história de {tema}", f"como funciona {tema}", f"curiosidades sobre {tema}"]
+    planos = [p for p in _ler_planos() if norm_question(p.get("tema", "")) != norm_question(tema)]
+    planos.append({
+        "tema": tema,
+        "criado": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "status": "em andamento",
+        "etapas": [{"tema": e, "feito": False} for e in etapas],
+    })
+    _salvar_planos(planos)
+    fila = _ler_fila()
+    for e in etapas:
+        if not any(norm_question(t) == norm_question(e) for t in fila):
+            fila.append(e)
+    _escrever_fila(fila)
+    return (f"Fechou! Montei seu plano de estudo de {tema}: " + "; ".join(etapas) +
+            ". Salvei o plano e coloquei na fila de estudo. Quando quiser retomar, fala 'continuar estudo'.")
+
+
+def _marcar_planos(tema):
+    planos = _ler_planos()
+    mudou = False
+    for p in planos:
+        for et in p.get("etapas", []):
+            if not et.get("feito") and norm_question(et.get("tema", "")) == norm_question(tema):
+                et["feito"] = True
+                mudou = True
+        if p.get("etapas") and all(e.get("feito") for e in p["etapas"]):
+            p["status"] = "concluído"
+    if mudou:
+        _salvar_planos(planos)
+
+
+def resumo_planos():
+    planos = _ler_planos()
+    if not planos:
+        return "Você ainda não tem plano de estudo salvo. Fala 'quero estudar astronomia' que eu monto um."
+    partes = []
+    for p in planos[-3:]:
+        etapas = p.get("etapas", [])
+        feitos = sum(1 for e in etapas if e.get("feito"))
+        partes.append(f"{p.get('tema')}: {feitos}/{len(etapas)} etapas estudadas ({p.get('status', 'em andamento')})")
+    return "Seus planos de estudo: " + " | ".join(partes) + "."
 
 
 def _ler_blocos():
@@ -216,6 +298,7 @@ def study_topic(tema):
     titulo, texto = wiki["title"], wiki["text"]
     _salvar_estudo(tema, titulo, texto)
     _add_pairs(tema, texto)
+    _marcar_planos(tema)
     return {"ok": True, "topic": tema, "title": titulo}
 
 
@@ -307,6 +390,7 @@ def merge_remote():
                 locais.append(e)
                 vistos.add(k)
                 mudou += 1
+                _memorizar(e["tema"], e["titulo"], e["texto"])
         if mudou:
             _salvar_estudos(locais[-600:])
     try:

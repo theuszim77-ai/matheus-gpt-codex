@@ -1,8 +1,8 @@
 """Core: cerebro central do Matheus AI V10.
 
 Fluxo: ENTRADA -> INTERPRETACAO -> PLANEJAMENTO -> CAMINHO (A conhecimento
-interno / B pesquisa externa / C esclarecimento) -> ANALISE (Qwen) ->
-VALIDACAO -> HUMANIZACAO -> RESPOSTA.
+interno / B pesquisa externa / C esclarecimento) -> ANALISE (Qwen com
+retentativa controlada) -> VALIDACAO -> HUMANIZACAO -> RESPOSTA.
 """
 import ast
 import operator
@@ -78,7 +78,7 @@ def _memoria_usuario():
 
 
 def _perguntar_qwen(pergunta, contexto, history, max_tokens=120, deadline=None,
-                    contextual=False, intent=""):
+                    contextual=False, intent="", tentativas=2):
     system = _SYSTEM + (_EXTRA_CONTEXTO if contextual else "")
     if intent == "programacao":
         system += " Se pedirem código, responda com um trecho curto e correto."
@@ -92,11 +92,17 @@ def _perguntar_qwen(pergunta, contexto, history, max_tokens=120, deadline=None,
     if contexto:
         messages.append({"role": "user", "content": "Dados de apoio (use só o que tiver a ver):\n" + contexto[:2000]})
     messages.append({"role": "user", "content": pergunta})
-    try:
-        return llm.chat(messages, max_new_tokens=max_tokens, temperature=0.5, deadline=deadline)
-    except Exception as exc:
-        logger.log_error("qwen", exc)
-        return ""
+    for n in range(max(1, int(tentativas))):
+        try:
+            out = llm.chat(messages, max_new_tokens=max_tokens, temperature=0.5, deadline=deadline)
+            if out and out.strip():
+                return out
+            logger.log_event("qwen_vazio", intent=intent, tentativa=n + 1)
+        except Exception as exc:
+            logger.log_error("qwen", exc)
+        if n + 1 < tentativas:
+            time.sleep(min(1.0 * (n + 1), 2.0))
+    return ""
 
 
 def _resposta_sem_modelo(sources, mem_hits):
@@ -118,7 +124,7 @@ def _explicar_conta(expr, key=""):
     m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([+\-*/])\s*(\d+(?:\.\d+)?)\s*", expr or "")
     if not m:
         return ""
-    a, op, b = float(m.group(1)), m.group(2), float(m.group(3))
+    op = m.group(2)
     val = calcular(expr).replace("Deu ", "").rstrip(".")
     if not val:
         return ""
@@ -138,7 +144,7 @@ def _conta_do_historico(history):
     return ""
 
 
-def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=False):
+def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=False, pc_bridge=None):
     pergunta = " ".join(str(pergunta or "").split())
     if not pergunta:
         return _CLARIFY
@@ -153,13 +159,25 @@ def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=Fa
         r = calcular(plano.get("expr", ""))
         if r:
             return r
+    if intent == "estudo":
+        import estudo
+        try:
+            if plano.get("study_mode") == "continuar":
+                return estudo.resumo_planos()
+            return estudo.criar_plano(plano.get("topic", ""))
+        except Exception as exc:
+            logger.log_error("estudo_plano", exc)
+            return _SEM_MODELO
     if intent == "comando":
-        if not allow_pc:
-            return "Essa ação no PC só funciona quando você fala comigo pelo terminal no seu computador."
-        res = pc_controller.executar(plano.get("action", {}), confirmado=bool(plano.get("confirmado")))
-        if res.get("ok"):
-            return res.get("message", "Feito.")
-        return res.get("message") or res.get("error") or "Não consegui fazer isso."
+        action = plano.get("action", {})
+        if allow_pc:
+            res = pc_controller.executar(action, confirmado=bool(plano.get("confirmado")))
+            if res.get("ok"):
+                return res.get("message", "Feito.")
+            return res.get("message") or res.get("error") or "Não consegui fazer isso."
+        if pc_bridge is not None:
+            return pc_bridge(action, pergunta)
+        return "Essa ação no PC só funciona quando você fala comigo pelo terminal no seu computador."
     if intent == "ambigua":
         return _CLARIFY_EU if plano.get("key") in ("eu", "eu oque", "eu oq", "eu que") else _CLARIFY
     if intent == "contextual":
@@ -205,25 +223,33 @@ def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=Fa
             pergunta, contexto, history, max_tokens=limite, deadline=prazo_modelo,
             contextual=(intent == "contextual"), intent=intent,
         )
-    final = humanizer.humanize(resposta, fallback="") if (resposta and resposta.strip()) else ""
-    if (not final or final.strip() in ("tmj 😄", "tmj")) and sources:
-        alt = _resposta_sem_modelo(sources, mem_hits)
-        if alt:
-            final = alt
-    if not final or final.strip() in ("tmj 😄", "tmj"):
+    if not resposta or not resposta.strip():
         if sources:
-            return _SEM_FONTES
+            alt = _resposta_sem_modelo(sources, mem_hits)
+            if alt:
+                return humanizer.humanize(alt, fallback=alt)
         logger.log_event("falha_processamento", intent=intent, pergunta=pergunta[:120])
         return _SEM_MODELO
-    v = validator.validate(pergunta, final, sources)
+    bruto = resposta.strip()
+    # Validacao antes da humanizacao (nao altera fatos).
+    v = validator.validate(pergunta, bruto, sources)
     if not v["ok"]:
         if "link_sem_fonte" in v["problems"]:
-            final = validator.strip_unknown_links(final, sources)
+            bruto = validator.strip_unknown_links(bruto, sources)
         if "vazou_nome_de_outro_modelo" in v["problems"] or "negou_identidade" in v["problems"]:
-            final = humanizer.humanize(final, fallback=final)
+            bruto = llm.clean_identity(bruto, fallback="")
         if "resposta_vazia" in v["problems"]:
-            final = _resposta_sem_modelo(sources, mem_hits) or _SEM_MODELO
+            bruto = _resposta_sem_modelo(sources, mem_hits) or ""
         logger.log_event("validacao", ",".join(v["problems"]), pergunta=pergunta[:120])
+    final = humanizer.humanize(bruto, fallback="")
+    if not humanizer.preserves_facts(bruto, final):
+        final = bruto
+    if not final or final.strip() in ("tmj 😄", "tmj"):
+        if sources:
+            final = _resposta_sem_modelo(sources, mem_hits)
+        if not final or final.strip() in ("tmj 😄", "tmj"):
+            logger.log_event("falha_humanizer", intent=intent)
+            return _SEM_MODELO
     if sources:
         try:
             resumo = " ".join(s["text"] for s in sources[:2])[:600]
@@ -231,4 +257,4 @@ def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=Fa
                        fontes=[{"titulo": s.get("title"), "url": s.get("url")} for s in sources])
         except Exception as exc:
             logger.log_error("memory_add", exc)
-    return final or _SEM_MODELO
+    return final

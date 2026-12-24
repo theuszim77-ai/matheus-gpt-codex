@@ -58,6 +58,11 @@ _PERGUNTA_INICIO = (
     "quem ", "o que ", "oq ", "que que ", "qual ", "quando ", "onde ", "por que ",
     "porque ", "como ", "para que ", "pra que ", "quanto ",
 )
+ESTUDAR = re.compile(
+    r"(?i)^\s*(?:eu\s+)?(?:quero|queria|vamos|bora|pode|podia|me\s+ajuda\s+a)?\s*"
+    r"(?:estudar|aprender)\s+(?:sobre\s+|o\s+tema\s+|mais\s+sobre\s+)?(.+?)\s*[.!]?\s*$")
+ESTUDAR_CONTINUAR = re.compile(r"(?i)^\s*(?:continuar|continue|retomar|retome|voltar\s+a)\s+(?:o\s+)?estudo")
+MEU_PLANO = re.compile(r"(?i)^\s*(?:qual\s+|ver\s+|mostrar\s+|meu\s+)?plano\s+de\s+estudo\b")
 
 
 def norm(text):
@@ -130,6 +135,16 @@ def plan(text, history=None, confirmado=False):
     palavras = key.split()
     if key in _AMBIGUAS or len(palavras) <= 1 or key.startswith(("eu oque", "eu oq", "eu que")):
         p.update(intent="ambigua", path="C", steps=["interpretar", "esclarecer"])
+        return p
+    m = ESTUDAR.match(raw)
+    if m and norm(m.group(1)) not in ("", "mais", "melhor", "mais sobre"):
+        p.update(intent="estudo", path="A", topic=m.group(1).strip(), study_mode="novo",
+                 steps=["interpretar", "montar_plano_de_estudo", "salvar_plano", "enfileirar_estudo"],
+                 tools=["estudo"])
+        return p
+    if ESTUDAR_CONTINUAR.match(raw) or MEU_PLANO.match(raw):
+        p.update(intent="estudo", path="A", topic="", study_mode="continuar",
+                 steps=["interpretar", "consultar_plano_salvo"], tools=["estudo"])
         return p
     if _is_followup(raw, key):
         if history:

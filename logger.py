@@ -22,8 +22,8 @@ def _append(name, obj):
         pass
 
 
-def log_event(kind, message, **detail):
-    obj = {"ts": time.time(), "kind": str(kind), "message": str(message)[:500]}
+def log_event(kind, message="", **detail):
+    obj = {"ts": time.time(), "kind": str(kind), "message": str(message or kind)[:500]}
     if detail:
         obj["detail"] = detail
     _append("eventos.log", obj)

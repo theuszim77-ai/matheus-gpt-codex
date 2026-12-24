@@ -29,6 +29,15 @@ LLAMA_URL_WIN = f"https://github.com/ggml-org/llama.cpp/releases/download/{LLAMA
 LLAMA_PORT = int(os.environ.get("LLAMA_PORT", "8081"))
 LLAMA_CTX = int(os.environ.get("LLAMA_CTX", "2048"))
 
+# API remota opcional (compativel com OpenAI): permite trocar o modelo sem
+# reconstruir nada. Basta definir QWEN_API_URL, QWEN_API_KEY e QWEN_MODEL.
+QWEN_API_URL = os.environ.get("QWEN_API_URL", "").strip()
+QWEN_API_KEY = os.environ.get("QWEN_API_KEY", "").strip()
+QWEN_MODEL = os.environ.get("QWEN_MODEL", "Qwen/Qwen2.5-0.5B-Instruct").strip()
+SIMULATE_FAIL = os.environ.get("SIMULATE_QWEN_FAIL", "").strip().lower() in ("1", "true", "sim")
+MAX_TOKENS_LIMIT = int(os.environ.get("QWEN_MAX_TOKENS", "160") or 160)
+TEMPERATURA_PADRAO = os.environ.get("QWEN_TEMPERATURE", "")
+
 SYSTEM_PROMPT = (
     "Você é o Matheus GPT 6.3 Astra Opus, criado por Matheus Medeiros de Andrade. "
     "Você fala como um melhor amigo brasileiro: descontraído, zoeiro e gente boa, sem ofender. "
@@ -177,12 +186,42 @@ def llama_ready():
     return find_llama() is not None and GGUF.exists()
 
 
+def remote_available():
+    return bool(QWEN_API_URL)
+
+
 def available():
-    return llama_ready() or (BASE_DIR / "config.json").exists()
+    return remote_available() or llama_ready() or (BASE_DIR / "config.json").exists()
 
 
 def engine():
+    if remote_available():
+        return "api remota (Qwen)"
     return "llama.cpp (GGUF)" if llama_ready() else "transformers"
+
+
+def _remote_chat(messages, max_new_tokens, temperature, deadline=None):
+    url = QWEN_API_URL
+    if not url.rstrip("/").endswith("/chat/completions"):
+        url = url.rstrip("/") + "/chat/completions"
+    body = json.dumps({
+        "model": QWEN_MODEL,
+        "messages": messages,
+        "max_tokens": int(max_new_tokens),
+        "temperature": max(0.0, min(float(temperature), 1.2)),
+        "stream": False,
+    }).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if QWEN_API_KEY:
+        headers["Authorization"] = "Bearer " + QWEN_API_KEY
+    timeout = 60
+    if deadline is not None:
+        timeout = max(3, min(90, deadline - time.time()))
+    req = urllib.request.Request(url, data=body, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    msg = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+    return clean_identity(msg.strip())
 
 
 def download_base():
@@ -306,7 +345,14 @@ def chat_stream(messages, max_new_tokens=120, temperature=0.7, deadline=None):
     import queue
     import threading
 
-    max_new_tokens = max(1, min(int(max_new_tokens), 160))
+    max_new_tokens = max(1, min(int(max_new_tokens), MAX_TOKENS_LIMIT))
+    if SIMULATE_FAIL:
+        raise RuntimeError("Falha simulada no Qwen (SIMULATE_QWEN_FAIL=1)")
+    if remote_available():
+        out = _remote_chat(messages, max_new_tokens, temperature, deadline=deadline)
+        if out:
+            yield out
+        return
     st = load()
     if not st.get("llama"):
         yield chat(messages, max_new_tokens, temperature, deadline=deadline)
@@ -375,7 +421,11 @@ def chat_stream(messages, max_new_tokens=120, temperature=0.7, deadline=None):
 
 
 def chat(messages, max_new_tokens=120, temperature=0.7, deadline=None):
-    max_new_tokens = max(1, min(int(max_new_tokens), 160))
+    max_new_tokens = max(1, min(int(max_new_tokens), MAX_TOKENS_LIMIT))
+    if SIMULATE_FAIL:
+        raise RuntimeError("Falha simulada no Qwen (SIMULATE_QWEN_FAIL=1)")
+    if remote_available():
+        return _remote_chat(messages, max_new_tokens, temperature, deadline=deadline)
     st = load()
     if st.get("llama"):
         try:

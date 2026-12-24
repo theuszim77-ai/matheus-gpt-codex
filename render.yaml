@@ -30,3 +30,8 @@ services:
         value: "40"
       - key: SYNC_INTERVAL
         value: "300"
+      # Opcional: API remota compativel com OpenAI para trocar o modelo sem mudar codigo.
+      # Defina no painel do Render: QWEN_API_URL, QWEN_API_KEY e QWEN_MODEL.
+      # Segredo da ponte local do PC (mesmo valor no PC em PC_BRIDGE_TOKEN).
+      # - key: PC_BRIDGE_TOKEN
+      #   sync: false
