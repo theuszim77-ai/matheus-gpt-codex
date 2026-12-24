@@ -7,6 +7,7 @@ VALIDACAO -> HUMANIZACAO -> RESPOSTA.
 import ast
 import operator
 import re
+import time
 from pathlib import Path
 
 import humanizer
@@ -113,7 +114,7 @@ def _resposta_sem_modelo(sources, mem_hits):
     return out
 
 
-def _explicar_conta(expr):
+def _explicar_conta(expr, key=""):
     m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([+\-*/])\s*(\d+(?:\.\d+)?)\s*", expr or "")
     if not m:
         return ""
@@ -121,6 +122,9 @@ def _explicar_conta(expr):
     val = calcular(expr).replace("Deu ", "").rstrip(".")
     if not val:
         return ""
+    if op == "*" and ("por que" in key or "porque" in key):
+        return (f"Porque multiplicar {m.group(1)} por {m.group(3)} é somar {m.group(3)} "
+                f"{m.group(1)} vezes. O resultado dá {val}.")
     nomes = {"+": "somar", "-": "subtrair", "*": "multiplicar", "/": "dividir"}
     return f"Claro! A conta era {m.group(1)} {op} {m.group(3)}: {nomes[op]} {m.group(1)} e {m.group(3)} dá {val}."
 
@@ -162,7 +166,7 @@ def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=Fa
         conta = _conta_do_historico(history)
         key = plano.get("key", "")
         if conta and any(w in key for w in ("explique", "explica", "por que", "porque", "como")):
-            exp = _explicar_conta(conta)
+            exp = _explicar_conta(conta, key)
             if exp:
                 return exp
     contexto_partes = []
@@ -193,19 +197,23 @@ def responder(pergunta, history=None, max_tokens=120, deadline=None, allow_pc=Fa
     resposta = ""
     if llm.available():
         limite = max_tokens if plano.get("research") else min(max_tokens, 60)
+        prazo_modelo = deadline
+        if sources:
+            curto = time.time() + 15.0
+            prazo_modelo = min(deadline, curto) if deadline else curto
         resposta = _perguntar_qwen(
-            pergunta, contexto, history, max_tokens=limite, deadline=deadline,
+            pergunta, contexto, history, max_tokens=limite, deadline=prazo_modelo,
             contextual=(intent == "contextual"), intent=intent,
         )
-    if not resposta or not resposta.strip():
+    final = humanizer.humanize(resposta, fallback="") if (resposta and resposta.strip()) else ""
+    if (not final or final.strip() in ("tmj 😄", "tmj")) and sources:
+        alt = _resposta_sem_modelo(sources, mem_hits)
+        if alt:
+            final = alt
+    if not final or final.strip() in ("tmj 😄", "tmj"):
         if sources:
-            resposta = _resposta_sem_modelo(sources, mem_hits)
-        else:
-            logger.log_event("falha_processamento", intent=intent, pergunta=pergunta[:120])
-            return _SEM_MODELO
-    final = humanizer.humanize(resposta, fallback="")
-    if not final or len(final.strip()) < 2:
-        logger.log_event("falha_humanizer", intent=intent)
+            return _SEM_FONTES
+        logger.log_event("falha_processamento", intent=intent, pergunta=pergunta[:120])
         return _SEM_MODELO
     v = validator.validate(pergunta, final, sources)
     if not v["ok"]:
